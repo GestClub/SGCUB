@@ -277,3 +277,20 @@ def reject_receipt_view(request, pk):
     except ApprovalError as exc:
         return Response({"detail": str(exc)}, status=400)
     return Response(ComprobanteTransferenciaSerializer(_receipts().get(pk=receipt.pk)).data)
+
+
+@extend_schema(tags=["WhatsApp"], summary="Cuotas impagas de un socio para imputar un comprobante")
+@api_view(["GET"])
+def receipt_cuotas(request):
+    from .matching import cuotas_to_cover, unpaid_cuotas
+    from .receipt_readers.base import parse_amount
+
+    try:
+        socio_id = int(request.query_params.get("socio", ""))
+    except ValueError:
+        return Response({"detail": "Indicá el socio."}, status=400)
+    amount = parse_amount(request.query_params.get("monto"))
+    return Response({
+        "cuotas": unpaid_cuotas(socio_id),
+        "sugeridas": [cuota["cuota_id"] for cuota in cuotas_to_cover(socio_id, amount)],
+    })

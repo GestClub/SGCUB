@@ -75,7 +75,7 @@ def name_matches(payer_name, persona):
     return bool(person_terms) and person_terms <= payer_terms
 
 
-def cuotas_to_cover(socio_id, amount):
+def unpaid_cuotas(socio_id):
     cuotas = list(
         Cuota.objects.filter(movimiento__cuenta_corriente__socio_id=socio_id)
         .exclude(estado_cuota=EstadoCuotaChoices.PAGA)
@@ -83,14 +83,20 @@ def cuotas_to_cover(socio_id, amount):
         .order_by("periodo", "cuota_id")
     )
     pending = pending_amounts(cuotas)
+    return [
+        {"cuota_id": cuota.pk, "periodo": cuota.periodo, "pendiente": str(pending[cuota.pk])}
+        for cuota in cuotas
+        if pending[cuota.pk] > 0
+    ]
+
+
+def cuotas_to_cover(socio_id, amount):
     selected, covered = [], Decimal("0.00")
-    for cuota in cuotas:
-        if pending[cuota.pk] <= 0:
-            continue
+    for cuota in unpaid_cuotas(socio_id):
         if amount is not None and covered >= amount:
             break
-        selected.append({"cuota_id": cuota.pk, "periodo": cuota.periodo, "pendiente": str(pending[cuota.pk])})
-        covered += pending[cuota.pk]
+        selected.append(cuota)
+        covered += Decimal(cuota["pendiente"])
     return selected
 
 

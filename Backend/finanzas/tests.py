@@ -6686,3 +6686,9 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(self.client.get(reverse("whatsapp-comprobantes-pendientes")).data["cantidad"], 1)
 		rows = self.client.get(reverse("whatsapp-comprobantes"), {"estado": "PENDIENTE_APROBACION"}).data
 		self.assertEqual((rows[0]["id"], rows[0]["nombre_perfil"], rows[0]["tiene_archivo"]), (self.receipt.pk, "Juan", True))
+
+	def test_unpaid_cuotas_of_any_member_with_the_ones_covering_the_amount(self):
+		data = self.client.get(reverse("whatsapp-comprobantes-cuotas"), {"socio": self.socio.pk, "monto": "1000"}).data
+
+		self.assertEqual([cuota["periodo"] for cuota in data["cuotas"]], ["2026-08", "2026-09"])
+		self.assertEqual(data["sugeridas"], [self.agosto.pk])
