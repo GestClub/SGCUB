@@ -25,30 +25,30 @@ DEFAULT_USES = {
 }
 
 
-def _send_and_record(to, tipo, contenido, send, persona=None, plantilla=None, envio=None):
-    telefono = clean_wa_id(to)
-    mensaje = MensajeWhatsApp.objects.create(
+def _send_and_record(to, message_type, content, send, person=None, template=None, delivery=None):
+    phone = clean_wa_id(to)
+    record = MensajeWhatsApp.objects.create(
         direccion=DireccionMensaje.SALIENTE,
-        telefono=telefono,
-        persona=persona or find_persona_by_phone(telefono),
-        tipo=tipo,
-        plantilla=plantilla,
-        contenido=contenido,
+        telefono=phone,
+        persona=person or find_persona_by_phone(phone),
+        tipo=message_type,
+        plantilla=template,
+        contenido=content,
         estado=EstadoMensaje.PENDIENTE,
-        envio_notificacion=envio,
+        envio_notificacion=delivery,
     )
     try:
         wamid = send()
     except WhatsAppError as exc:
-        mensaje.estado = EstadoMensaje.FALLIDO
-        mensaje.error_codigo = str(exc.code or "")
-        mensaje.error_detalle = exc.user_message
-        mensaje.save(update_fields=["estado", "error_codigo", "error_detalle", "actualizado_en"])
+        record.estado = EstadoMensaje.FALLIDO
+        record.error_codigo = str(exc.code or "")
+        record.error_detalle = exc.user_message
+        record.save(update_fields=["estado", "error_codigo", "error_detalle", "actualizado_en"])
         raise
-    mensaje.wamid = wamid
-    mensaje.estado = EstadoMensaje.ACEPTADO
-    mensaje.save(update_fields=["wamid", "estado", "actualizado_en"])
-    return mensaje
+    record.wamid = wamid
+    record.estado = EstadoMensaje.ACEPTADO
+    record.save(update_fields=["wamid", "estado", "actualizado_en"])
+    return record
 
 
 def send_text_message(to, body, client=None, **kwargs):
@@ -58,17 +58,17 @@ def send_text_message(to, body, client=None, **kwargs):
     )
 
 
-def send_template_message(to, plantilla, body_params=None, header_document=None, client=None, **kwargs):
+def send_template_message(to, template, body_params=None, header_document=None, client=None, **kwargs):
     client = client or WhatsAppClient()
-    contenido = {"template": plantilla.nombre, "language": plantilla.idioma, "params": list(body_params or [])}
+    content = {"template": template.nombre, "language": template.idioma, "params": list(body_params or [])}
     return _send_and_record(
         to,
         TipoMensaje.TEMPLATE,
-        contenido,
+        content,
         lambda: client.send_template(
-            clean_wa_id(to), plantilla.nombre, plantilla.idioma, body_params, header_document
+            clean_wa_id(to), template.nombre, template.idioma, body_params, header_document
         ),
-        plantilla=plantilla,
+        template=template,
         **kwargs,
     )
 
@@ -78,26 +78,26 @@ def sync_templates(client=None):
     now = timezone.now()
     seen = set()
     for item in client.list_templates():
-        nombre = item.get("name")
-        idioma = item.get("language")
-        if not nombre or not idioma:
+        name = item.get("name")
+        language = item.get("language")
+        if not name or not language:
             continue
-        plantilla, created = PlantillaWhatsApp.objects.get_or_create(
-            nombre=nombre,
-            idioma=idioma,
-            defaults={"categoria": str(item.get("category") or "").upper(), "uso": DEFAULT_USES.get(nombre, "")},
+        template, created = PlantillaWhatsApp.objects.get_or_create(
+            nombre=name,
+            idioma=language,
+            defaults={"categoria": str(item.get("category") or "").upper(), "uso": DEFAULT_USES.get(name, "")},
         )
         if not created:
-            apply_category(plantilla, item.get("category"))
-        plantilla.meta_id = str(item.get("id") or "")
-        estado = str(item.get("status") or "").upper()
-        plantilla.estado = estado if estado in EstadoPlantilla.values else EstadoPlantilla.DISABLED
-        motivo = str(item.get("rejected_reason") or "")
-        plantilla.motivo_rechazo = "" if motivo.upper() == "NONE" else motivo[:200]
-        plantilla.componentes = item.get("components") or []
-        plantilla.sincronizada_en = now
-        plantilla.save()
-        seen.add(plantilla.pk)
+            apply_category(template, item.get("category"))
+        template.meta_id = str(item.get("id") or "")
+        state = str(item.get("status") or "").upper()
+        template.estado = state if state in EstadoPlantilla.values else EstadoPlantilla.DISABLED
+        reason = str(item.get("rejected_reason") or "")
+        template.motivo_rechazo = "" if reason.upper() == "NONE" else reason[:200]
+        template.componentes = item.get("components") or []
+        template.sincronizada_en = now
+        template.save()
+        seen.add(template.pk)
     missing = PlantillaWhatsApp.objects.exclude(pk__in=seen).exclude(estado=EstadoPlantilla.DISABLED)
     removed = missing.update(estado=EstadoPlantilla.DISABLED, sincronizada_en=now)
     return {"sincronizadas": len(seen), "deshabilitadas": removed}

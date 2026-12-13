@@ -103,71 +103,71 @@ class WebhookViewTest(TestCase):
             HTTP_X_HUB_SIGNATURE_256=signature if signature is not None else signed(body),
         )
 
-    def test_verificacion_con_token_correcto_devuelve_challenge(self):
+    def test_verification_with_valid_token_returns_challenge(self):
         response = self.client.get(
             self.url, {"hub.mode": "subscribe", "hub.verify_token": VERIFY, "hub.challenge": "1234"}
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b"1234")
 
-    def test_verificacion_con_token_incorrecto_es_rechazada(self):
+    def test_verification_with_wrong_token_is_rejected(self):
         response = self.client.get(
             self.url, {"hub.mode": "subscribe", "hub.verify_token": "otro", "hub.challenge": "1234"}
         )
         self.assertEqual(response.status_code, 403)
 
-    def test_firma_invalida_es_rechazada(self):
+    def test_invalid_signature_is_rejected(self):
         response = self.post(messages_payload([]), signature="sha256=000")
         self.assertEqual(response.status_code, 403)
 
-    def test_sin_firma_es_rechazada(self):
+    def test_missing_signature_is_rejected(self):
         response = self.post(messages_payload([]), signature="")
         self.assertEqual(response.status_code, 403)
 
     @override_settings(WHATSAPP_APP_SECRET="")
-    def test_sin_secreto_configurado_rechaza_todo(self):
+    def test_missing_app_secret_rejects_everything(self):
         body = json.dumps(messages_payload([])).encode()
         response = self.client.post(
             self.url, data=body, content_type="application/json", HTTP_X_HUB_SIGNATURE_256=signed(body, "")
         )
         self.assertEqual(response.status_code, 403)
 
-    def test_mensaje_entrante_se_registra_y_vincula_persona(self):
-        persona = Persona.objects.create(nombre="Ana", apellido="Paz", dni="30111222", telefono="(221) 15-555-1234")
+    def test_inbound_message_is_stored_and_linked_to_person(self):
+        person = Persona.objects.create(nombre="Ana", apellido="Paz", dni="30111222", telefono="(221) 15-555-1234")
         payload = messages_payload(
             [{"from": "5492215551234", "id": "wamid.A", "timestamp": "1765500000", "type": "text", "text": {"body": "hola"}}],
             contacts=[{"wa_id": "5492215551234", "profile": {"name": "Ana P"}}],
         )
         response = self.post(payload)
         self.assertEqual(response.status_code, 200)
-        mensaje = MensajeWhatsApp.objects.get(wamid="wamid.A")
-        self.assertEqual(mensaje.direccion, DireccionMensaje.ENTRANTE)
-        self.assertEqual(mensaje.estado, EstadoMensaje.RECIBIDO)
-        self.assertEqual(mensaje.tipo, TipoMensaje.TEXT)
-        self.assertEqual(mensaje.telefono, "5492215551234")
-        self.assertEqual(mensaje.persona, persona)
-        self.assertEqual(mensaje.contenido["profile_name"], "Ana P")
+        record = MensajeWhatsApp.objects.get(wamid="wamid.A")
+        self.assertEqual(record.direccion, DireccionMensaje.ENTRANTE)
+        self.assertEqual(record.estado, EstadoMensaje.RECIBIDO)
+        self.assertEqual(record.tipo, TipoMensaje.TEXT)
+        self.assertEqual(record.telefono, "5492215551234")
+        self.assertEqual(record.persona, person)
+        self.assertEqual(record.contenido["profile_name"], "Ana P")
 
-    def test_mensaje_repetido_no_se_duplica(self):
+    def test_repeated_message_is_not_duplicated(self):
         payload = messages_payload([{"from": "5492215551234", "id": "wamid.A", "timestamp": "1765500000", "type": "image"}])
         self.post(payload)
         self.post(payload)
         self.assertEqual(MensajeWhatsApp.objects.filter(wamid="wamid.A").count(), 1)
 
-    def test_mensaje_sin_telefono_guarda_bsuid(self):
+    def test_message_without_phone_stores_bsuid(self):
         payload = messages_payload(
             [{"from_user_id": "AR.123456", "id": "wamid.B", "timestamp": "1765500000", "type": "document"}],
             contacts=[{"user_id": "AR.123456", "profile": {"name": "Usuario"}}],
         )
         response = self.post(payload)
         self.assertEqual(response.status_code, 200)
-        mensaje = MensajeWhatsApp.objects.get(wamid="wamid.B")
-        self.assertEqual(mensaje.telefono, "")
-        self.assertEqual(mensaje.bsuid, "AR.123456")
-        self.assertIsNone(mensaje.persona)
-        self.assertEqual(mensaje.tipo, TipoMensaje.DOCUMENT)
+        record = MensajeWhatsApp.objects.get(wamid="wamid.B")
+        self.assertEqual(record.telefono, "")
+        self.assertEqual(record.bsuid, "AR.123456")
+        self.assertIsNone(record.persona)
+        self.assertEqual(record.tipo, TipoMensaje.DOCUMENT)
 
-    def test_json_invalido_devuelve_400(self):
+    def test_invalid_json_returns_400(self):
         body = b"no-json"
         response = self.client.post(
             self.url, data=body, content_type="application/json", HTTP_X_HUB_SIGNATURE_256=signed(body)
@@ -179,24 +179,24 @@ class WebhookViewTest(TestCase):
 class WebhookStatusTest(TestCase):
     def setUp(self):
         self.url = reverse("whatsapp-webhook")
-        notificacion = Notificacion.objects.create(titulo="Recibo", contenido="x")
-        self.envio = EnvioNotificacion.objects.create(
-            notificacion=notificacion, canal=CanalNotificacion.WHATSAPP, estado=EstadoNotificacion.PROGRAMADA
+        notification = Notificacion.objects.create(titulo="Recibo", contenido="x")
+        self.delivery = EnvioNotificacion.objects.create(
+            notificacion=notification, canal=CanalNotificacion.WHATSAPP, estado=EstadoNotificacion.PROGRAMADA
         )
-        self.mensaje = MensajeWhatsApp.objects.create(
+        self.record = MensajeWhatsApp.objects.create(
             wamid="wamid.S",
             direccion=DireccionMensaje.SALIENTE,
             telefono="5492215551234",
             tipo=TipoMensaje.TEMPLATE,
             estado=EstadoMensaje.ACEPTADO,
-            envio_notificacion=self.envio,
+            envio_notificacion=self.delivery,
         )
 
     def post(self, statuses):
         body = json.dumps(statuses_payload(statuses)).encode()
         return self.client.post(self.url, data=body, content_type="application/json", HTTP_X_HUB_SIGNATURE_256=signed(body))
 
-    def test_entregado_actualiza_mensaje_tarifa_y_envio(self):
+    def test_delivered_updates_message_pricing_and_delivery(self):
         self.post(
             [
                 {
@@ -208,21 +208,21 @@ class WebhookStatusTest(TestCase):
                 }
             ]
         )
-        self.mensaje.refresh_from_db()
-        self.envio.refresh_from_db()
-        self.assertEqual(self.mensaje.estado, EstadoMensaje.ENTREGADO)
-        self.assertEqual(self.mensaje.categoria_tarifa, "utility")
-        self.assertEqual(self.mensaje.tipo_tarifa, "regular")
-        self.assertEqual(self.envio.estado, EstadoNotificacion.ENVIADA)
-        self.assertIsNotNone(self.envio.fecha_envio)
+        self.record.refresh_from_db()
+        self.delivery.refresh_from_db()
+        self.assertEqual(self.record.estado, EstadoMensaje.ENTREGADO)
+        self.assertEqual(self.record.categoria_tarifa, "utility")
+        self.assertEqual(self.record.tipo_tarifa, "regular")
+        self.assertEqual(self.delivery.estado, EstadoNotificacion.ENVIADA)
+        self.assertIsNotNone(self.delivery.fecha_envio)
 
-    def test_estado_atrasado_no_retrocede(self):
+    def test_late_status_does_not_go_back(self):
         self.post([{"id": "wamid.S", "status": "read", "timestamp": "1765500100"}])
         self.post([{"id": "wamid.S", "status": "sent", "timestamp": "1765500000"}])
-        self.mensaje.refresh_from_db()
-        self.assertEqual(self.mensaje.estado, EstadoMensaje.LEIDO)
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.estado, EstadoMensaje.LEIDO)
 
-    def test_fallido_registra_error_y_marca_envio(self):
+    def test_failed_stores_error_and_marks_delivery(self):
         self.post(
             [
                 {
@@ -233,29 +233,29 @@ class WebhookStatusTest(TestCase):
                 }
             ]
         )
-        self.mensaje.refresh_from_db()
-        self.envio.refresh_from_db()
-        self.assertEqual(self.mensaje.estado, EstadoMensaje.FALLIDO)
-        self.assertEqual(self.mensaje.error_codigo, "131047")
-        self.assertIn("24 horas", self.mensaje.error_detalle)
-        self.assertEqual(self.envio.estado, EstadoNotificacion.FALLIDA)
-        self.assertIn("24 horas", self.envio.detalle_fallo)
+        self.record.refresh_from_db()
+        self.delivery.refresh_from_db()
+        self.assertEqual(self.record.estado, EstadoMensaje.FALLIDO)
+        self.assertEqual(self.record.error_codigo, "131047")
+        self.assertIn("24 horas", self.record.error_detalle)
+        self.assertEqual(self.delivery.estado, EstadoNotificacion.FALLIDA)
+        self.assertIn("24 horas", self.delivery.detalle_fallo)
 
-    def test_estado_de_mensaje_desconocido_se_ignora(self):
+    def test_status_of_unknown_message_is_ignored(self):
         response = self.post([{"id": "wamid.otro", "status": "sent", "timestamp": "1765500000"}])
         self.assertEqual(response.status_code, 200)
 
-    def test_estado_completa_bsuid(self):
+    def test_status_fills_bsuid(self):
         self.post([{"id": "wamid.S", "status": "sent", "timestamp": "1765500000", "recipient_user_id": "AR.9"}])
-        self.mensaje.refresh_from_db()
-        self.assertEqual(self.mensaje.bsuid, "AR.9")
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.bsuid, "AR.9")
 
 
 @override_settings(WHATSAPP_APP_SECRET=SECRET)
 class WebhookTemplateTest(TestCase):
     def setUp(self):
         self.url = reverse("whatsapp-webhook")
-        self.plantilla = PlantillaWhatsApp.objects.create(
+        self.template = PlantillaWhatsApp.objects.create(
             meta_id="111",
             nombre="recibo_pago",
             idioma="es_AR",
@@ -267,35 +267,35 @@ class WebhookTemplateTest(TestCase):
         body = json.dumps({"entry": [{"changes": [{"field": field, "value": value}]}]}).encode()
         return self.client.post(self.url, data=body, content_type="application/json", HTTP_X_HUB_SIGNATURE_256=signed(body))
 
-    def test_aprobacion_de_plantilla(self):
+    def test_template_approval(self):
         self.post(
             "message_template_status_update",
             {"event": "APPROVED", "message_template_id": 111, "message_template_name": "recibo_pago",
              "message_template_language": "es_AR", "reason": "NONE"},
         )
-        self.plantilla.refresh_from_db()
-        self.assertEqual(self.plantilla.estado, EstadoPlantilla.APPROVED)
-        self.assertEqual(self.plantilla.motivo_rechazo, "")
+        self.template.refresh_from_db()
+        self.assertEqual(self.template.estado, EstadoPlantilla.APPROVED)
+        self.assertEqual(self.template.motivo_rechazo, "")
 
-    def test_rechazo_guarda_motivo(self):
+    def test_rejection_stores_reason(self):
         self.post(
             "message_template_status_update",
             {"event": "REJECTED", "message_template_id": 111, "reason": "INVALID_FORMAT"},
         )
-        self.plantilla.refresh_from_db()
-        self.assertEqual(self.plantilla.estado, EstadoPlantilla.REJECTED)
-        self.assertEqual(self.plantilla.motivo_rechazo, "INVALID_FORMAT")
+        self.template.refresh_from_db()
+        self.assertEqual(self.template.estado, EstadoPlantilla.REJECTED)
+        self.assertEqual(self.template.motivo_rechazo, "INVALID_FORMAT")
 
-    def test_recategorizacion_a_marketing_genera_alerta(self):
+    def test_recategorization_to_marketing_raises_alert(self):
         self.post(
             "template_category_update",
             {"message_template_id": 111, "message_template_name": "recibo_pago", "message_template_language": "es_AR",
              "previous_category": "UTILITY", "new_category": "MARKETING"},
         )
-        self.plantilla.refresh_from_db()
-        self.assertEqual(self.plantilla.categoria, CategoriaPlantilla.MARKETING)
-        self.assertEqual(self.plantilla.categoria_anterior, CategoriaPlantilla.UTILITY)
-        self.assertIsNotNone(self.plantilla.recategorizada_en)
+        self.template.refresh_from_db()
+        self.assertEqual(self.template.categoria, CategoriaPlantilla.MARKETING)
+        self.assertEqual(self.template.categoria_anterior, CategoriaPlantilla.UTILITY)
+        self.assertIsNotNone(self.template.recategorizada_en)
 
         api = APIClient()
         api.force_authenticate(get_user_model().objects.create_user(username="secretaria"))
@@ -304,7 +304,7 @@ class WebhookTemplateTest(TestCase):
 
 
 class ClientTest(TestCase):
-    def test_envio_de_plantilla_con_documento_y_variables(self):
+    def test_template_send_with_document_and_params(self):
         client, session = client_with(fake_response(payload={"messages": [{"id": "wamid.X"}]}))
         wamid = client.send_template(
             "5492215551234", "recibo_pago", "es_AR", ["Ana", "1000"], {"media_id": "M1", "filename": "recibo.pdf"}
@@ -319,7 +319,7 @@ class ClientTest(TestCase):
         self.assertEqual(body["template"]["components"][1]["parameters"][1]["text"], "1000")
         self.assertEqual(session.request.call_args.kwargs["headers"]["Authorization"], "Bearer token")
 
-    def test_reintenta_ante_429_y_5xx(self):
+    def test_retries_on_429_and_5xx(self):
         client, session = client_with(
             fake_response(status=429),
             fake_response(status=503),
@@ -328,7 +328,7 @@ class ClientTest(TestCase):
         self.assertEqual(client.send_text("549221", "hola"), "wamid.R")
         self.assertEqual(session.request.call_count, 3)
 
-    def test_no_reintenta_errores_de_negocio(self):
+    def test_does_not_retry_business_errors(self):
         client, session = client_with(
             fake_response(status=400, payload={"error": {"code": 131030, "message": "Recipient not in allowed list"}})
         )
@@ -338,7 +338,7 @@ class ClientTest(TestCase):
         self.assertEqual(ctx.exception.code, 131030)
         self.assertIn("número de prueba", ctx.exception.user_message)
 
-    def test_descarga_de_archivo_en_dos_pasos(self):
+    def test_media_download_in_two_steps(self):
         client, session = client_with(
             fake_response(payload={"url": "https://lookaside.test/m1", "mime_type": "image/jpeg"}),
             fake_response(content=b"jpeg-bytes"),
@@ -348,14 +348,14 @@ class ClientTest(TestCase):
         self.assertEqual(mime, "image/jpeg")
         self.assertEqual(session.request.call_args_list[1].args[1], "https://lookaside.test/m1")
 
-    def test_listado_de_plantillas_sigue_paginas(self):
+    def test_template_list_follows_pages(self):
         client, session = client_with(
             fake_response(payload={"data": [{"name": "a"}], "paging": {"next": "https://graph.test/next"}}),
             fake_response(payload={"data": [{"name": "b"}], "paging": {}}),
         )
         self.assertEqual([item["name"] for item in client.list_templates()], ["a", "b"])
 
-    def test_estado_del_numero_reintenta_sin_campos_nuevos(self):
+    def test_phone_status_retries_without_new_fields(self):
         client, session = client_with(
             fake_response(status=400, payload={"error": {"code": 100, "message": "Tried accessing nonexisting field"}}),
             fake_response(payload={"display_phone_number": "+54 221", "quality_rating": "GREEN"}),
@@ -364,11 +364,11 @@ class ClientTest(TestCase):
 
 
 class SyncTemplatesTest(TestCase):
-    def test_sincroniza_crea_actualiza_y_deshabilita(self):
-        vieja = PlantillaWhatsApp.objects.create(
+    def test_sync_creates_updates_and_disables(self):
+        old = PlantillaWhatsApp.objects.create(
             nombre="vieja", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.APPROVED
         )
-        existente = PlantillaWhatsApp.objects.create(
+        existing = PlantillaWhatsApp.objects.create(
             nombre="aviso_deuda", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.PENDING
         )
         client = MagicMock()
@@ -379,61 +379,61 @@ class SyncTemplatesTest(TestCase):
         ]
         result = sync_templates(client)
         self.assertEqual(result, {"sincronizadas": 2, "deshabilitadas": 1})
-        recibo = PlantillaWhatsApp.objects.get(nombre="recibo_pago")
-        self.assertEqual(recibo.uso, UsoPlantilla.RECIBO_PAGO)
-        self.assertEqual(recibo.estado, EstadoPlantilla.APPROVED)
-        self.assertEqual(recibo.meta_id, "1")
-        existente.refresh_from_db()
-        self.assertEqual(existente.categoria, CategoriaPlantilla.MARKETING)
-        self.assertEqual(existente.categoria_anterior, CategoriaPlantilla.UTILITY)
-        vieja.refresh_from_db()
-        self.assertEqual(vieja.estado, EstadoPlantilla.DISABLED)
+        receipt = PlantillaWhatsApp.objects.get(nombre="recibo_pago")
+        self.assertEqual(receipt.uso, UsoPlantilla.RECIBO_PAGO)
+        self.assertEqual(receipt.estado, EstadoPlantilla.APPROVED)
+        self.assertEqual(receipt.meta_id, "1")
+        existing.refresh_from_db()
+        self.assertEqual(existing.categoria, CategoriaPlantilla.MARKETING)
+        self.assertEqual(existing.categoria_anterior, CategoriaPlantilla.UTILITY)
+        old.refresh_from_db()
+        self.assertEqual(old.estado, EstadoPlantilla.DISABLED)
 
 
 class SendServiceTest(TestCase):
-    def test_envio_de_texto_queda_registrado(self):
+    def test_text_send_is_recorded(self):
         client = MagicMock()
         client.send_text.return_value = "wamid.T"
-        mensaje = send_text_message("+54 9 221 555-1234", "hola", client=client)
-        self.assertEqual(mensaje.wamid, "wamid.T")
-        self.assertEqual(mensaje.estado, EstadoMensaje.ACEPTADO)
-        self.assertEqual(mensaje.telefono, "5492215551234")
+        record = send_text_message("+54 9 221 555-1234", "hola", client=client)
+        self.assertEqual(record.wamid, "wamid.T")
+        self.assertEqual(record.estado, EstadoMensaje.ACEPTADO)
+        self.assertEqual(record.telefono, "5492215551234")
         client.send_text.assert_called_once_with("5492215551234", "hola")
 
-    def test_envio_fallido_queda_registrado_con_motivo(self):
-        plantilla = PlantillaWhatsApp.objects.create(
+    def test_failed_send_is_recorded_with_reason(self):
+        template = PlantillaWhatsApp.objects.create(
             nombre="aviso_deuda", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.APPROVED
         )
         client = MagicMock()
         client.send_template.side_effect = WhatsAppError("x", code=131026)
         with self.assertRaises(WhatsAppError):
-            send_template_message("5492215551234", plantilla, ["Ana"], client=client)
-        mensaje = MensajeWhatsApp.objects.get()
-        self.assertEqual(mensaje.estado, EstadoMensaje.FALLIDO)
-        self.assertEqual(mensaje.error_codigo, "131026")
-        self.assertEqual(mensaje.plantilla, plantilla)
+            send_template_message("5492215551234", template, ["Ana"], client=client)
+        record = MensajeWhatsApp.objects.get()
+        self.assertEqual(record.estado, EstadoMensaje.FALLIDO)
+        self.assertEqual(record.error_codigo, "131026")
+        self.assertEqual(record.plantilla, template)
 
 
 class PhonesTest(TestCase):
-    def test_clave_ignora_el_9_y_el_15(self):
+    def test_key_ignores_9_and_15(self):
         self.assertEqual(phone_key("5492215551234"), phone_key("542215551234"))
         self.assertEqual(phone_key("(221) 15-555-1234"), "2215551234")
 
-    def test_busca_persona_por_ultimos_10_digitos(self):
-        persona = Persona.objects.create(nombre="Ana", apellido="Paz", dni="30111222", telefono="221 555 1234")
-        self.assertEqual(find_persona_by_phone("542215551234"), persona)
+    def test_finds_person_by_last_10_digits(self):
+        person = Persona.objects.create(nombre="Ana", apellido="Paz", dni="30111222", telefono="221 555 1234")
+        self.assertEqual(find_persona_by_phone("542215551234"), person)
         self.assertIsNone(find_persona_by_phone("5491100000000"))
 
 
-class EstadoViewTest(TestCase):
+class StatusViewTest(TestCase):
     def setUp(self):
         self.api = APIClient()
 
-    def test_requiere_autenticacion(self):
+    def test_requires_authentication(self):
         self.assertEqual(self.api.get(reverse("whatsapp-estado")).status_code, 401)
 
     @override_settings(WHATSAPP_ACCESS_TOKEN="", WHATSAPP_PHONE_NUMBER_ID="", WHATSAPP_WABA_ID="")
-    def test_sin_configurar_informa_estado(self):
+    def test_reports_status_when_not_configured(self):
         self.api.force_authenticate(get_user_model().objects.create_user(username="secretaria"))
         response = self.api.get(reverse("whatsapp-estado"))
         self.assertEqual(response.status_code, 200)
@@ -442,7 +442,7 @@ class EstadoViewTest(TestCase):
 
 
 class HealthProblemsTest(TestCase):
-    def test_extrae_los_bloqueos_de_cada_entidad(self):
+    def test_extracts_problems_of_each_entity(self):
         from .services import health_problems
 
         health = {

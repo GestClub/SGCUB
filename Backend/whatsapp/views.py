@@ -44,19 +44,19 @@ def webhook(request):
 
 
 def _alerts():
-    recategorizadas = PlantillaWhatsApp.objects.filter(
+    recategorized = PlantillaWhatsApp.objects.filter(
         categoria=CategoriaPlantilla.MARKETING,
         categoria_anterior=CategoriaPlantilla.UTILITY,
     )
     return [
-        f"La plantilla {plantilla.nombre} ({plantilla.idioma}) pasó de utilidad a marketing y ahora tiene otro costo."
-        for plantilla in recategorizadas
+        f"La plantilla {template.nombre} ({template.idioma}) pasó de utilidad a marketing y ahora tiene otro costo."
+        for template in recategorized
     ]
 
 
 @extend_schema(tags=["WhatsApp"], summary="Estado de la integración con WhatsApp")
 @api_view(["GET"])
-def estado(request):
+def status_view(request):
     data = integration_status()
     data["habilitado_entorno"] = settings.WHATSAPP_ENABLED
     data["plantillas"] = PlantillaWhatsAppSerializer(PlantillaWhatsApp.objects.all(), many=True).data
@@ -66,22 +66,22 @@ def estado(request):
 
 @extend_schema(tags=["WhatsApp"], summary="Listado de plantillas de WhatsApp")
 @api_view(["GET"])
-def plantillas(request):
+def template_list(request):
     queryset = PlantillaWhatsApp.objects.all()
-    uso = request.query_params.get("uso")
-    if uso:
-        queryset = queryset.filter(uso=uso)
-    estado_param = request.query_params.get("estado")
-    if estado_param:
-        queryset = queryset.filter(estado=estado_param)
+    usage = request.query_params.get("uso")
+    if usage:
+        queryset = queryset.filter(uso=usage)
+    state = request.query_params.get("estado")
+    if state:
+        queryset = queryset.filter(estado=state)
     return Response(PlantillaWhatsAppSerializer(queryset, many=True).data)
 
 
 @extend_schema(tags=["WhatsApp"], summary="Asigna el uso de una plantilla")
 @api_view(["PATCH"])
-def plantilla_detalle(request, pk):
-    plantilla = get_object_or_404(PlantillaWhatsApp, pk=pk)
-    serializer = PlantillaWhatsAppSerializer(plantilla, data=request.data, partial=True)
+def template_detail(request, pk):
+    template = get_object_or_404(PlantillaWhatsApp, pk=pk)
+    serializer = PlantillaWhatsAppSerializer(template, data=request.data, partial=True)
     serializer.is_valid(raise_exception=True)
     serializer.save()
     return Response(serializer.data)
@@ -89,7 +89,7 @@ def plantilla_detalle(request, pk):
 
 @extend_schema(tags=["WhatsApp"], summary="Sincroniza las plantillas desde Meta")
 @api_view(["POST"])
-def sincronizar_plantillas(request):
+def sync_templates_view(request):
     try:
         result = sync_templates()
     except WhatsAppError as exc:
