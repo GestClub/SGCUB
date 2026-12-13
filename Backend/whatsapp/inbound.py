@@ -1,0 +1,237 @@
+import hashlib
+import logging
+import mimetypes
+from datetime import timedelta
+
+from django.core.files.base import ContentFile
+from django.utils import timezone
+
+from configuracion.models import ConfiguracionGeneral
+from finanzas.pdf_utils import format_amount
+
+from .client import WhatsAppClient, WhatsAppError
+from .matching import suggest_socios
+from .models import (
+    ComprobanteTransferencia,
+    DireccionMensaje,
+    EstadoComprobanteTransferencia,
+    MensajeWhatsApp,
+    TipoMensaje,
+)
+from .phones import phone_key
+from .receipt_readers import ReceiptReadError, get_receipt_reader
+from .receipt_readers.base import SUPPORTED_MIME_TYPES
+
+logger = logging.getLogger(__name__)
+
+RECEIPT_REPLY = "comprobante"
+NON_RECEIPT_REPLY = "no_comprobante"
+NON_RECEIPT_REPLY_INTERVAL = timedelta(hours=12)
+LOW_CONFIDENCE = 0.7
+IGNORED_TYPES = {"reaction", "system", "unsupported", "button", "interactive", "order"}
+DUPLICATE_REPLY = "Este comprobante ya fue recibido. No hace falta que lo envíes de nuevo."
+UNREADABLE_REPLY = "No pudimos leer el comprobante. Enviá una captura clara o el PDF de la transferencia."
+
+ACTIVE_STATES = [
+    EstadoComprobanteTransferencia.PROCESANDO,
+    EstadoComprobanteTransferencia.PENDIENTE_APROBACION,
+    EstadoComprobanteTransferencia.APROBADO,
+]
+
+
+def fill_reply(text, **values):
+    for name, value in values.items():
+        text = text.replace(f"{{{name}}}", str(value or ""))
+    return text
+
+
+def compact(value):
+    return "".join(char for char in str(value or "").lower() if char.isalnum())
+
+
+def reader_name(message):
+    persona = message.persona
+    if persona and persona.nombre:
+        return persona.nombre.strip().split(" ")[0]
+    return str((message.contenido or {}).get("profile_name") or "").strip().split(" ")[0]
+
+
+def reply(message, text, client, kind):
+    if not message.telefono:
+        logger.info("WhatsApp: no se responde al mensaje %s porque no trae teléfono", message.pk)
+        return None
+    from .services import send_text_message
+
+    try:
+        return send_text_message(message.telefono, text, client=client, reply_kind=kind, person=message.persona)
+    except WhatsAppError as exc:
+        logger.warning("WhatsApp: no se pudo responder al mensaje %s: %s", message.pk, exc.user_message)
+        return None
+
+
+def recently_replied(message, kind, now=None):
+    now = now or timezone.now()
+    key = phone_key(message.telefono)
+    if not key:
+        return True
+    return MensajeWhatsApp.objects.filter(
+        direccion=DireccionMensaje.SALIENTE,
+        telefono__endswith=key,
+        contenido__respuesta=kind,
+        creado_en__gte=now - NON_RECEIPT_REPLY_INTERVAL,
+    ).exists()
+
+
+def media_of(message):
+    content = message.contenido or {}
+    return content.get(content.get("type") or "") or {}
+
+
+def is_receipt_file(message):
+    if message.tipo == TipoMensaje.IMAGE:
+        return True
+    return message.tipo == TipoMensaje.DOCUMENT and media_of(message).get("mime_type") in SUPPORTED_MIME_TYPES
+
+
+def destination_matches(account, configuration):
+    targets = [compact(configuration.club_cbu), compact(configuration.club_alias)]
+    return any(target and target in compact(account) for target in targets)
+
+
+def receipt_warnings(receipt, configuration):
+    warnings = []
+    if receipt.cuenta_destino and (configuration.club_cbu or configuration.club_alias):
+        if not destination_matches(receipt.cuenta_destino, configuration):
+            warnings.append("La cuenta de destino no coincide con el CBU ni el alias del club")
+    if receipt.confianza is not None and receipt.confianza < LOW_CONFIDENCE:
+        warnings.append("La lectura tiene confianza baja: revisá los datos")
+    if not receipt.socios_sugeridos:
+        warnings.append("No encontramos un socio que coincida: elegilo a mano")
+    return warnings
+
+
+def save_file(receipt, file_bytes, mime_type, media):
+    extension = mimetypes.guess_extension(mime_type or "") or ""
+    filename = media.get("filename") or f"comprobante_{receipt.pk}{extension}"
+    receipt.archivo.save(filename, ContentFile(file_bytes), save=False)
+
+
+def apply_reading(receipt, data):
+    receipt.datos_extraidos = data.raw
+    receipt.proveedor_lectura = data.provider
+    receipt.monto = data.amount
+    receipt.fecha_operacion = data.operation_date
+    receipt.numero_operacion = data.operation_number
+    receipt.cuit_origen = data.payer_cuit
+    receipt.nombre_origen = data.payer_name
+    receipt.banco_origen = data.payer_bank
+    receipt.cuenta_destino = data.destination_account
+    receipt.confianza = data.confidence
+
+
+def operation_duplicate(receipt):
+    if not receipt.numero_operacion or receipt.monto is None:
+        return None
+    return (
+        ComprobanteTransferencia.objects.filter(
+            numero_operacion=receipt.numero_operacion, monto=receipt.monto, estado__in=ACTIVE_STATES
+        )
+        .exclude(pk=receipt.pk)
+        .first()
+    )
+
+
+def process_receipt(message, configuration, client, reader):
+    existing = ComprobanteTransferencia.objects.filter(mensaje=message).first()
+    if existing:
+        return existing
+    media = media_of(message)
+    file_bytes, mime_type = client.download_media(media.get("id"))
+    mime_type = (media.get("mime_type") or mime_type or "").split(";")[0].strip()
+    file_hash = hashlib.sha256(file_bytes).hexdigest()
+    receipt = ComprobanteTransferencia.objects.create(
+        mensaje=message,
+        telefono=message.telefono,
+        bsuid=message.bsuid,
+        hash_archivo=file_hash,
+        tipo_mime=mime_type,
+        estado=EstadoComprobanteTransferencia.PROCESANDO,
+    )
+    original = (
+        ComprobanteTransferencia.objects.filter(hash_archivo=file_hash, estado__in=ACTIVE_STATES)
+        .exclude(pk=receipt.pk)
+        .first()
+    )
+    if original:
+        receipt.estado = EstadoComprobanteTransferencia.DUPLICADO
+        receipt.duplicado_de = original
+        receipt.save(update_fields=["estado", "duplicado_de", "actualizado_en"])
+        reply(message, DUPLICATE_REPLY, client, RECEIPT_REPLY)
+        return receipt
+    save_file(receipt, file_bytes, mime_type, media)
+    receipt.save(update_fields=["archivo", "actualizado_en"])
+    try:
+        data = reader.read(file_bytes, mime_type)
+    except ReceiptReadError as exc:
+        logger.warning("WhatsApp: no se pudo leer el comprobante %s: %s", receipt.pk, exc)
+        receipt.estado = EstadoComprobanteTransferencia.RECIBIDO
+        receipt.advertencias = [str(exc)]
+        receipt.save(update_fields=["estado", "advertencias", "actualizado_en"])
+        return receipt
+    apply_reading(receipt, data)
+    if not data.is_receipt or data.amount is None:
+        receipt.estado = EstadoComprobanteTransferencia.ILEGIBLE
+        receipt.save()
+        reply(message, UNREADABLE_REPLY, client, RECEIPT_REPLY)
+        return receipt
+    original = operation_duplicate(receipt)
+    if original:
+        receipt.estado = EstadoComprobanteTransferencia.DUPLICADO
+        receipt.duplicado_de = original
+        receipt.save()
+        reply(message, DUPLICATE_REPLY, client, RECEIPT_REPLY)
+        return receipt
+    receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, data)
+    receipt.advertencias = receipt_warnings(receipt, configuration)
+    receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
+    receipt.save()
+    text = fill_reply(
+        configuration.mensaje_respuesta_comprobante,
+        nombre=reader_name(message),
+        monto=format_amount(receipt.monto).replace("$ ", ""),
+        club=configuration.club_nombre,
+    )
+    reply(message, text, client, RECEIPT_REPLY)
+    return receipt
+
+
+def answer_other_message(message, configuration, client):
+    if recently_replied(message, NON_RECEIPT_REPLY):
+        return None
+    text = fill_reply(
+        configuration.mensaje_respuesta_no_comprobante,
+        nombre=reader_name(message),
+        club=configuration.club_nombre,
+        telefono_club=configuration.club_telefono,
+        email_club=configuration.club_email,
+    )
+    return reply(message, text, client, NON_RECEIPT_REPLY)
+
+
+def process_inbound_message(message_id, client=None, reader=None):
+    from .queue import whatsapp_available
+
+    message = MensajeWhatsApp.objects.select_related("persona").filter(
+        pk=message_id, direccion=DireccionMensaje.ENTRANTE
+    ).first()
+    if message is None:
+        return None
+    configuration = ConfiguracionGeneral.load()
+    if not configuration.procesar_comprobantes_whatsapp or not whatsapp_available(configuration):
+        return None
+    if (message.contenido or {}).get("type") in IGNORED_TYPES:
+        return None
+    client = client or WhatsAppClient()
+    if is_receipt_file(message):
+        return process_receipt(message, configuration, client, reader or get_receipt_reader())
+    return answer_other_message(message, configuration, client)

@@ -794,3 +794,147 @@ class ReceiptReadersTest(TestCase):
         with override_settings(RECEIPT_READER_PROVIDER="otro"):
             with self.assertRaises(ReceiptReadError):
                 get_receipt_reader()
+
+
+@override_settings(**WHATSAPP_READY)
+class InboundReceiptTest(TestCase):
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        media_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, media_root, ignore_errors=True)
+        settings_override = override_settings(MEDIA_ROOT=media_root)
+        settings_override.enable()
+        self.addCleanup(settings_override.disable)
+        enable_whatsapp(procesar_comprobantes_whatsapp=True, club_alias="club.berisso")
+        self.client_api = MagicMock()
+        self.client_api.download_media.return_value = (b"receipt-bytes", "image/jpeg")
+        self.client_api.send_text.side_effect = lambda to, body: f"wamid.reply{self.client_api.send_text.call_count}"
+        Persona.objects.create(nombre="Ana María", apellido="Paz", dni="30111222", telefono="2215551234")
+        self.counter = 0
+
+    def inbound(self, kind="image", mime_type="image/jpeg", text=None):
+        self.counter += 1
+        content = {"type": kind, kind: {"body": text} if text else {"id": f"M{self.counter}", "mime_type": mime_type}}
+        return MensajeWhatsApp.objects.create(
+            wamid=f"wamid.in{self.counter}",
+            direccion=DireccionMensaje.ENTRANTE,
+            telefono="5492215551234",
+            tipo={"image": TipoMensaje.IMAGE, "document": TipoMensaje.DOCUMENT, "text": TipoMensaje.TEXT}[kind],
+            contenido=content,
+            estado=EstadoMensaje.RECIBIDO,
+        )
+
+    def reader(self, **values):
+        from decimal import Decimal
+
+        from .receipt_readers import ReceiptData
+        from .receipt_readers.fake import FakeReceiptReader
+
+        data = {"is_receipt": True, "amount": Decimal("1500.00"), "operation_number": "OP1", "confidence": Decimal("0.95")}
+        data.update(values)
+        return FakeReceiptReader(ReceiptData(provider="fake", **data))
+
+    def process(self, message, reader=None):
+        from .inbound import process_inbound_message
+
+        return process_inbound_message(message.pk, client=self.client_api, reader=reader or self.reader())
+
+    def replies(self):
+        return [call.args[1] for call in self.client_api.send_text.call_args_list]
+
+    def test_readable_receipt_waits_for_approval_and_is_acknowledged(self):
+        from .models import EstadoComprobanteTransferencia
+
+        receipt = self.process(self.inbound())
+
+        self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
+        self.assertTrue(receipt.archivo.name)
+        self.assertEqual(len(receipt.hash_archivo), 64)
+        self.assertIn("No encontramos un socio que coincida: elegilo a mano", receipt.advertencias)
+        self.assertEqual(self.replies(), ["¡Gracias! Recibimos tu comprobante por $1.500,00. Una vez validado, te enviaremos el recibo a tu correo electrónico."])
+
+    def test_files_that_are_not_receipts_are_unreadable(self):
+        from .inbound import UNREADABLE_REPLY
+        from .models import EstadoComprobanteTransferencia
+
+        receipt = self.process(self.inbound(), self.reader(is_receipt=False, amount=None))
+
+        self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.ILEGIBLE)
+        self.assertEqual(self.replies(), [UNREADABLE_REPLY])
+
+    def test_same_file_or_same_operation_is_a_duplicate(self):
+        from .inbound import DUPLICATE_REPLY
+        from .models import EstadoComprobanteTransferencia
+
+        first = self.process(self.inbound())
+        by_hash = self.process(self.inbound())
+        self.client_api.download_media.return_value = (b"other-bytes", "image/jpeg")
+        by_operation = self.process(self.inbound())
+
+        self.assertEqual((by_hash.estado, by_hash.duplicado_de), (EstadoComprobanteTransferencia.DUPLICADO, first))
+        self.assertEqual((by_operation.estado, by_operation.duplicado_de), (EstadoComprobanteTransferencia.DUPLICADO, first))
+        self.assertEqual(self.replies()[1:], [DUPLICATE_REPLY, DUPLICATE_REPLY])
+
+    def test_destination_account_and_low_confidence_raise_warnings(self):
+        from decimal import Decimal
+
+        receipt = self.process(self.inbound(), self.reader(destination_account="otra.cuenta", confidence=Decimal("0.4")))
+
+        self.assertIn("La cuenta de destino no coincide con el CBU ni el alias del club", receipt.advertencias)
+        self.assertIn("La lectura tiene confianza baja: revisá los datos", receipt.advertencias)
+        matching = self.process(self.inbound(), self.reader(operation_number="OP2", destination_account="CLUB.BERISSO"))
+        self.assertNotIn("La cuenta de destino no coincide con el CBU ni el alias del club", matching.advertencias)
+
+    def test_pdf_documents_are_read_and_other_documents_get_the_default_answer(self):
+        from .models import EstadoComprobanteTransferencia
+
+        receipt = self.process(self.inbound("document", "application/pdf"))
+        self.assertEqual(receipt.tipo_mime, "application/pdf")
+        self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
+
+        reply = self.process(self.inbound("document", "application/zip"))
+        self.assertEqual(reply.contenido["respuesta"], "no_comprobante")
+
+    def test_text_messages_get_the_default_answer_at_most_every_twelve_hours(self):
+        first = self.process(self.inbound("text", text="Hola"))
+        second = self.process(self.inbound("text", text="¿Hola?"))
+
+        self.assertIsNotNone(first)
+        self.assertIsNone(second)
+        self.assertEqual(len(self.replies()), 1)
+        self.assertIn("exclusivo para recibir comprobantes", self.replies()[0])
+
+    def test_reader_errors_keep_the_receipt_to_retry(self):
+        from .models import EstadoComprobanteTransferencia
+        from .receipt_readers import ReceiptReadError
+
+        reader = MagicMock()
+        reader.read.side_effect = ReceiptReadError("Sin conexión")
+        receipt = self.process(self.inbound(), reader)
+
+        self.assertEqual((receipt.estado, receipt.advertencias), (EstadoComprobanteTransferencia.RECIBIDO, ["Sin conexión"]))
+        self.assertEqual(self.replies(), [])
+
+    def test_nothing_happens_when_processing_is_disabled(self):
+        enable_whatsapp(procesar_comprobantes_whatsapp=False)
+
+        self.assertIsNone(self.process(self.inbound()))
+        self.client_api.download_media.assert_not_called()
+
+    @override_settings(WHATSAPP_APP_SECRET=SECRET)
+    def test_webhook_queues_each_new_inbound_message(self):
+        from unittest.mock import patch
+
+        body = json.dumps({"entry": [{"changes": [{"field": "messages", "value": {
+            "messages": [{"id": "wamid.hook", "from": "5492215551234", "type": "text", "text": {"body": "Hola"}, "timestamp": "1765000000"}],
+        }}]}]}).encode()
+        with patch("django_q.tasks.async_task") as async_task:
+            response = self.client.post(
+                reverse("whatsapp-webhook"), body, content_type="application/json", HTTP_X_HUB_SIGNATURE_256=signed(body)
+            )
+
+        self.assertEqual(response.status_code, 200)
+        message = MensajeWhatsApp.objects.get(wamid="wamid.hook")
+        async_task.assert_called_once_with("whatsapp.tasks.process_inbound_message", message.pk)

@@ -19,6 +19,16 @@ from .webhook import handle_payload, verify_signature
 logger = logging.getLogger(__name__)
 
 
+def _enqueue_inbound(message_ids):
+    from django_q.tasks import async_task
+
+    for message_id in message_ids:
+        try:
+            async_task("whatsapp.tasks.process_inbound_message", message_id)
+        except Exception:
+            logger.exception("WhatsApp: no se pudo encolar el mensaje entrante %s", message_id)
+
+
 @csrf_exempt
 def webhook(request):
     if request.method == "GET":
@@ -37,10 +47,11 @@ def webhook(request):
     except ValueError:
         return HttpResponseBadRequest()
     try:
-        handle_payload(payload)
+        result = handle_payload(payload)
     except Exception:
         logger.exception("WhatsApp: error al procesar el webhook")
         return HttpResponse(status=500)
+    _enqueue_inbound(result["messages"])
     return JsonResponse({"ok": True})
 
 

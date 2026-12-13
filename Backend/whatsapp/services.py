@@ -57,10 +57,11 @@ def _send_and_record(to, message_type, content, send, person=None, template=None
     return record
 
 
-def send_text_message(to, body, client=None, **kwargs):
+def send_text_message(to, body, client=None, reply_kind="", **kwargs):
     client = client or WhatsAppClient()
+    content = {"text": body, "respuesta": reply_kind} if reply_kind else {"text": body}
     return _send_and_record(
-        to, TipoMensaje.TEXT, {"text": body}, lambda: client.send_text(clean_wa_id(to), body), **kwargs
+        to, TipoMensaje.TEXT, content, lambda: client.send_text(clean_wa_id(to), body), **kwargs
     )
 
 

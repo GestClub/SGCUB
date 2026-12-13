@@ -44,3 +44,10 @@ def send_payment_receipt(comprobante_id):
         prioridad=PrioridadEnvio.CRITICA,
         comprobante=receipt,
     )
+
+
+def process_inbound_message(mensaje_id):
+    from .inbound import process_inbound_message as process
+
+    result = process(mensaje_id)
+    return getattr(result, "pk", None)
