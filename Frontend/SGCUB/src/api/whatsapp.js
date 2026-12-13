@@ -26,3 +26,8 @@ export const sendWhatsAppNotice = async (payload) => {
   const response = await api.post(`${whatsappEndpoint}avisos/`, payload)
   return response.data
 }
+
+export const getWhatsAppDeliveries = async () => {
+  const response = await api.get(`${whatsappEndpoint}envios/`)
+  return response.data
+}

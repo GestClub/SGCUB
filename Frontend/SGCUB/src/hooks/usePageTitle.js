@@ -19,6 +19,7 @@ const TITLES = [
   ['/documental', 'Documentación'],
   ['/comunicaciones/email/nuevo', 'Nuevo envío'],
   ['/comunicaciones/email', 'Email'],
+  ['/comunicaciones/whatsapp', 'WhatsApp'],
   ['/comunicaciones', 'Comunicaciones'],
   ['/usuarios', 'Usuarios'],
   ['/configuracion', 'Configuración'],

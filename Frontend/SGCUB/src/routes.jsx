@@ -32,6 +32,7 @@ import { CHANGE_PASSWORD_PATH } from './auth/paths'
 import DocumentacionDashboard from './pages/DocumentacionDashboard'
 import Comunicaciones from './pages/Comunicaciones'
 import HistorialComunicaciones from './pages/HistorialComunicaciones'
+import WhatsAppPage from './pages/WhatsAppPage'
 import NotificacionDetail from './pages/NotificacionDetail'
 import Automatizaciones from './pages/Automatizaciones'
 import RecategorizacionRevision from './pages/RecategorizacionRevision'
@@ -182,6 +183,10 @@ export const router = createBrowserRouter([
           {
             path: 'comunicaciones/email/:id',
             element: <NotificacionDetail />,
+          },
+          {
+            path: 'comunicaciones/whatsapp',
+            element: <WhatsAppPage />,
           },
           {
             path: 'comunicaciones',

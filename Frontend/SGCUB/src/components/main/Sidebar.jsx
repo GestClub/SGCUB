@@ -272,6 +272,12 @@ export default function Sidebar({ collapsed, onToggle, mobile = false, mobileOpe
                     <span className="app-sidebar-label text-base">Email</span>
                   </span>
                 </NavLink>
+                <NavLink to="/comunicaciones/whatsapp" className={({ isActive }) => `app-sidebar-link flex items-center justify-between px-space-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors ${isActive ? 'app-sidebar-link--active' : ''}`}>
+                  <span className="app-sidebar-subitem-main">
+                    <span className="app-sidebar-subitem-icon material-symbols-outlined" aria-hidden="true">chat</span>
+                    <span className="app-sidebar-label text-base">WhatsApp</span>
+                  </span>
+                </NavLink>
               </div>
             </details>
 

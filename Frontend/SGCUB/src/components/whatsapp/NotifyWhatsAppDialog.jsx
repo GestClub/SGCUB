@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Modal } from '@mantine/core'
 import { prepareWhatsAppNotice, sendWhatsAppNotice } from '../../api/whatsapp'
 import RecipientSection from '../comunicaciones/RecipientSection'
@@ -7,6 +8,7 @@ import { getErrorMessage } from '../personas/format'
 import SegmentedControl from '../shared/SegmentedControl'
 import { LineSkeletons, SkeletonStatus } from '../shared/Skeleton'
 import { plural, recipientContact, recipientKey, usageOptions } from './whatsappNotices'
+import { WHATSAPP_PATH } from './whatsappRoutes'
 
 const NOTICE_CLASS = 'flex items-start gap-2 rounded-md border px-3 py-2.5 text-sm'
 
@@ -39,7 +41,8 @@ function SentResult({ count, onClose }) {
       <p className="flex items-start gap-2 text-base text-on-surface">
         <span className="material-symbols-outlined text-primary shrink-0" style={{ fontSize: 20 }} aria-hidden="true">schedule</span>
         <span>
-          El aviso para <strong>{plural(count, 'socio', 'socios')}</strong> quedó en cola. Se envía respetando el límite diario de WhatsApp.
+          El aviso para <strong>{plural(count, 'socio', 'socios')}</strong> quedó en cola y se envía respetando el límite diario de WhatsApp. Podés seguir el avance en el{' '}
+          <Link to={WHATSAPP_PATH} className="font-semibold text-primary hover:underline">historial de WhatsApp</Link>.
         </span>
       </p>
       <div className="flex justify-end pt-6">
