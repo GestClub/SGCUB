@@ -4,7 +4,9 @@ from .base import ReceiptReadError
 
 
 def get_receipt_reader():
-    provider = (settings.RECEIPT_READER_PROVIDER or "fake").lower()
+    provider = (settings.RECEIPT_READER_PROVIDER or "manual").lower()
+    if provider == "manual":
+        return None
     api_key = settings.RECEIPT_READER_API_KEY
     model = settings.RECEIPT_READER_MODEL
     if provider == "anthropic":

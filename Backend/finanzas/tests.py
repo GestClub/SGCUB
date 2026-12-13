@@ -6692,3 +6692,22 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 
 		self.assertEqual([cuota["periodo"] for cuota in data["cuotas"]], ["2026-08", "2026-09"])
 		self.assertEqual(data["sugeridas"], [self.agosto.pk])
+
+	def test_without_amount_no_cuota_is_preselected(self):
+		data = self.client.get(reverse("whatsapp-comprobantes-cuotas"), {"socio": self.socio.pk}).data
+
+		self.assertEqual(len(data["cuotas"]), 2)
+		self.assertEqual(data["sugeridas"], [])
+
+	def test_an_operation_already_approved_for_the_same_amount_cannot_be_approved_again(self):
+		from whatsapp.models import ComprobanteTransferencia, EstadoComprobanteTransferencia
+		ComprobanteTransferencia.objects.create(
+			mensaje=self.receipt.mensaje, telefono="5492215550000", estado=EstadoComprobanteTransferencia.APROBADO,
+			monto=Decimal("1000.00"), numero_operacion="OP77",
+		)
+
+		response = self.approve(numero_operacion="OP77")
+
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("OP77", response.data["detail"])
+		self.assertEqual(self.approve(numero_operacion="OP78").status_code, 200)

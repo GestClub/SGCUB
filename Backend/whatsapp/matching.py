@@ -91,9 +91,11 @@ def unpaid_cuotas(socio_id):
 
 
 def cuotas_to_cover(socio_id, amount):
+    if amount is None:
+        return []
     selected, covered = [], Decimal("0.00")
     for cuota in unpaid_cuotas(socio_id):
-        if amount is not None and covered >= amount:
+        if covered >= amount:
             break
         selected.append(cuota)
         covered += Decimal(cuota["pendiente"])

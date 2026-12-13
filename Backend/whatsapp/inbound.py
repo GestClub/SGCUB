@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import mimetypes
+import re
 from datetime import timedelta
 
 from django.core.files.base import ContentFile
@@ -30,6 +31,9 @@ NON_RECEIPT_REPLY_INTERVAL = timedelta(hours=12)
 LOW_CONFIDENCE = 0.7
 IGNORED_TYPES = {"reaction", "system", "unsupported", "button", "interactive", "order"}
 DUPLICATE_REPLY = "Este comprobante ya fue recibido. No hace falta que lo envíes de nuevo."
+MANUAL_PROVIDER = "manual"
+MANUAL_WARNING = "Cargá el monto, la fecha y el número de operación leyendo el comprobante"
+AMOUNT_FRAGMENT = re.compile(r"\s*(?:por\s*)?\$?\s*\{monto\}")
 UNREADABLE_REPLY = "No pudimos leer el comprobante. Enviá una captura clara o el PDF de la transferencia."
 
 ACTIVE_STATES = [
@@ -40,6 +44,8 @@ ACTIVE_STATES = [
 
 
 def fill_reply(text, **values):
+    if "monto" in values and values["monto"] is None:
+        text = AMOUNT_FRAGMENT.sub("", text)
     for name, value in values.items():
         text = text.replace(f"{{{name}}}", str(value or ""))
     return text
@@ -173,8 +179,33 @@ def process_receipt(message, configuration, client, reader):
     return read_receipt(receipt, file_bytes, mime_type, configuration, client, reader)
 
 
+def send_receipt_reply(receipt, configuration, client):
+    message = receipt.mensaje
+    amount = None if receipt.monto is None else format_amount(receipt.monto).replace("$ ", "")
+    text = fill_reply(
+        configuration.mensaje_respuesta_comprobante,
+        nombre=reader_name(message),
+        monto=amount,
+        club=configuration.club_nombre,
+    )
+    reply(message, text, client, RECEIPT_REPLY)
+
+
+def leave_for_manual_review(receipt, configuration, client):
+    message = receipt.mensaje
+    receipt.proveedor_lectura = MANUAL_PROVIDER
+    receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, None)
+    receipt.advertencias = [MANUAL_WARNING, *receipt_warnings(receipt, configuration)]
+    receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
+    receipt.save()
+    send_receipt_reply(receipt, configuration, client)
+    return receipt
+
+
 def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader):
     message = receipt.mensaje
+    if reader is None:
+        return leave_for_manual_review(receipt, configuration, client)
     try:
         data = reader.read(file_bytes, mime_type)
     except ReceiptReadError as exc:
@@ -200,13 +231,7 @@ def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader):
     receipt.advertencias = receipt_warnings(receipt, configuration)
     receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
     receipt.save()
-    text = fill_reply(
-        configuration.mensaje_respuesta_comprobante,
-        nombre=reader_name(message),
-        monto=format_amount(receipt.monto).replace("$ ", ""),
-        club=configuration.club_nombre,
-    )
-    reply(message, text, client, RECEIPT_REPLY)
+    send_receipt_reply(receipt, configuration, client)
     return receipt
 
 
@@ -238,7 +263,7 @@ def process_inbound_message(message_id, client=None, reader=None):
         return None
     client = client or WhatsAppClient()
     if is_receipt_file(message):
-        return process_receipt(message, configuration, client, reader or get_receipt_reader())
+        return process_receipt(message, configuration, client, reader if reader is not None else get_receipt_reader())
     return answer_other_message(message, configuration, client)
 
 
@@ -259,8 +284,10 @@ def retry_unread_receipts(client=None, reader=None, now=None):
         creado_en__gte=now - RETRY_WINDOW,
         archivo_eliminado_en__isnull=True,
     ).exclude(archivo="").select_related("mensaje__persona")
+    reader = reader if reader is not None else get_receipt_reader()
+    if reader is None:
+        return 0
     client = client or WhatsAppClient()
-    reader = reader or get_receipt_reader()
     retried = 0
     for receipt in receipts:
         with receipt.archivo.open("rb") as stored:

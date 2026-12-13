@@ -277,12 +277,10 @@ WHATSAPP_PHONE_NUMBER_ID=<id del número>
 WHATSAPP_WABA_ID=<id de la cuenta de WhatsApp>
 WHATSAPP_APP_SECRET=<App Secret de la app de Meta>
 WHATSAPP_VERIFY_TOKEN=<texto libre, el mismo que se carga en Meta>
-RECEIPT_READER_PROVIDER=anthropic
-RECEIPT_READER_MODEL=claude-opus-5-5
-RECEIPT_READER_API_KEY=<clave de la API del lector>
+RECEIPT_READER_PROVIDER=manual
 ALLOWED_HOSTS=localhost,127.0.0.1,<nombre-pc>.<red>.ts.net
 ```
-El lector de comprobantes procesa datos financieros personales: usar siempre una cuenta paga del proveedor. Después de cambiar el `.env`, reiniciar `sgcub-backend` y `sgcub-qcluster`.
+Con `RECEIPT_READER_PROVIDER=manual` los comprobantes no se leen automáticamente: quedan pendientes y el monto, la fecha y el número de operación se cargan a mano al revisarlos. Después de cambiar el `.env`, reiniciar `sgcub-backend` y `sgcub-qcluster`.
 
 ### Webhook
 1. El Funnel del Paso 2 ya publica la API, así que el webhook queda en `https://<nombre-pc>.<red>.ts.net/api/whatsapp/webhook/`.
@@ -299,7 +297,7 @@ El lector de comprobantes procesa datos financieros personales: usar siempre una
 |---|---|
 | Despacho de mensajes de WhatsApp | cada 5 minutos |
 | Sincronización de plantillas | diaria |
-| Reintento de comprobantes sin leer | cada hora |
+| Reintento de comprobantes sin leer (solo con un lector automático) | cada hora |
 | Borrado de archivos de comprobantes resueltos (según los días de retención) | diaria |
 
 ### Monitoreo

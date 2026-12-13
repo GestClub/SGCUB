@@ -47,11 +47,30 @@ def audit_entity(receipt):
 
 
 @transaction.atomic
+def ensure_not_approved_before(receipt, amount):
+    if not receipt.numero_operacion:
+        return
+    previous = (
+        ComprobanteTransferencia.objects.filter(
+            numero_operacion=receipt.numero_operacion,
+            monto=amount,
+            estado=EstadoComprobanteTransferencia.APROBADO,
+        )
+        .exclude(pk=receipt.pk)
+        .first()
+    )
+    if previous:
+        raise ApprovalError(
+            f"La operación {receipt.numero_operacion} por ese monto ya se aprobó en el comprobante N° {previous.pk}."
+        )
+
+
 def approve_receipt(receipt_id, socio_id, cuota_ids, amount, payment_method="", note="", user=None, corrections=None):
     receipt = lock_pending(receipt_id)
     for field in ("fecha_operacion", "numero_operacion"):
         if corrections and field in corrections:
             setattr(receipt, field, corrections[field] or ("" if field == "numero_operacion" else None))
+    ensure_not_approved_before(receipt, amount)
     payment_method = payment_method or default_payment_method()
     if not payment_method:
         raise ApprovalError("No hay un medio de pago de transferencia habilitado.")

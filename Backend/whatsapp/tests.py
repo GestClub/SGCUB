@@ -791,6 +791,8 @@ class ReceiptReadersTest(TestCase):
 
         with override_settings(RECEIPT_READER_PROVIDER="fake"):
             self.assertIsInstance(get_receipt_reader(), FakeReceiptReader)
+        with override_settings(RECEIPT_READER_PROVIDER="manual"):
+            self.assertIsNone(get_receipt_reader())
         with override_settings(RECEIPT_READER_PROVIDER="otro"):
             with self.assertRaises(ReceiptReadError):
                 get_receipt_reader()
@@ -854,6 +856,27 @@ class InboundReceiptTest(TestCase):
         self.assertEqual(len(receipt.hash_archivo), 64)
         self.assertIn("No encontramos un socio que coincida: elegilo a mano", receipt.advertencias)
         self.assertEqual(self.replies(), ["¡Gracias! Recibimos tu comprobante por $1.500,00. Una vez validado, te enviaremos el recibo a tu correo electrónico."])
+
+    def test_without_reader_the_receipt_waits_for_manual_review(self):
+        from .inbound import MANUAL_WARNING, process_inbound_message, retry_unread_receipts
+        from .models import EstadoComprobanteTransferencia
+
+        with override_settings(RECEIPT_READER_PROVIDER="manual"):
+            receipt = process_inbound_message(self.inbound().pk, client=self.client_api)
+            self.assertEqual(retry_unread_receipts(client=self.client_api), 0)
+
+        self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
+        self.assertEqual((receipt.proveedor_lectura, receipt.monto), ("manual", None))
+        self.assertTrue(receipt.archivo.name)
+        self.assertEqual(receipt.advertencias, [MANUAL_WARNING, "No encontramos un socio que coincida: elegilo a mano"])
+        self.assertEqual(self.replies(), ["¡Gracias! Recibimos tu comprobante. Una vez validado, te enviaremos el recibo a tu correo electrónico."])
+
+    def test_reply_without_amount_drops_the_amount_fragment(self):
+        from .inbound import fill_reply
+
+        self.assertEqual(fill_reply("Recibimos {monto} de {nombre}", monto=None, nombre="Ana"), "Recibimos de Ana")
+        self.assertEqual(fill_reply("Recibimos tu pago por ${monto}.", monto=None), "Recibimos tu pago.")
+        self.assertEqual(fill_reply("Recibimos tu pago por ${monto}.", monto="10,00"), "Recibimos tu pago por $10,00.")
 
     def test_files_that_are_not_receipts_are_unreadable(self):
         from .inbound import UNREADABLE_REPLY
