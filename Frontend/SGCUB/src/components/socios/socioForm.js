@@ -10,7 +10,7 @@ export const bindPhone = (binding) => ({
 })
 
 export const FORM_INICIAL = {
-  nombre: '', apellido: '', dni: '', telefono: '', email: '', estado_administrativo: '',
+  nombre: '', apellido: '', dni: '', telefono: '', acepta_whatsapp: false, email: '', estado_administrativo: '',
   fecha_nacimiento: '', genero: '', genero_otro: '',
   domicilio_calle: '', domicilio_numero: '', domicilio_piso: '', domicilio_departamento: '',
   domicilio_entre_calle_1: '', domicilio_entre_calle_2: '', domicilio_barrio: '', domicilio_localidad: '',
@@ -33,6 +33,7 @@ export const socioAFormulario = (socio) => ({
   apellido: socio.apellido || '',
   dni: socio.dni ? String(socio.dni) : '',
   telefono: phoneDigits(socio.telefono),
+  acepta_whatsapp: Boolean(socio.acepta_whatsapp),
   email: socio.email || '',
   estado_administrativo: socio.estado_administrativo ? String(socio.estado_administrativo) : '',
   fecha_nacimiento: socio.fecha_nacimiento || '',

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { bindPhone, claseInput } from './socioForm'
 import useBarrios from '../../hooks/useBarrios'
+import WhatsAppConsentCheckbox from '../shared/WhatsAppConsentCheckbox'
 
 export function Campo({ id, label, requerido = false, opcional = false, hint, extra, error, children, className = '' }) {
   return (
@@ -58,6 +59,7 @@ export function SeccionTitulo({ icono, titulo, extra }) {
 }
 
 export function SeccionDatosPersonales({ campoDni, bindInput, errores, generos, esGeneroOtro }) {
+  const whatsappConsent = bindInput('acepta_whatsapp')
   return (
     <div className="flex flex-col gap-4">
       <SeccionTitulo icono="person" titulo="Datos Personales" />
@@ -108,11 +110,11 @@ export function SeccionDatosPersonales({ campoDni, bindInput, errores, generos, 
           label="Teléfono / Móvil"
           requerido
           error={errores.telefono}
-          /*extra={(
+          extra={whatsappConsent.value ? (
             <span className="text-base text-[#00875a] font-medium flex items-center gap-1">
               <span className="material-symbols-outlined text-sm">chat</span> WhatsApp activo
             </span>
-          )}*/
+          ) : null}
         >
           <InputConIcono {...bindPhone(bindInput('telefono'))} type="tel" placeholder="Ej: 221 459-2810" icono="call" conError={Boolean(errores.telefono)} />
         </Campo>
@@ -120,6 +122,11 @@ export function SeccionDatosPersonales({ campoDni, bindInput, errores, generos, 
           <InputConIcono {...bindInput('email')} type="email" placeholder="Ej: marcos.albarracin@ejemplo.com" icono="mail" conError={Boolean(errores.email)} />
         </Campo>
       </div>
+
+      <WhatsAppConsentCheckbox
+        checked={whatsappConsent.value}
+        onChange={(checked) => whatsappConsent.onChange({ target: { value: checked } })}
+      />
     </div>
   )
 }

@@ -64,6 +64,7 @@ export const contactoAFila = (contacto, titular = null) => {
     nombre: persona.nombre ?? '',
     apellido: persona.apellido ?? '',
     telefono: persona.telefono ?? '',
+    acepta_whatsapp: Boolean(persona.acepta_whatsapp),
     email: persona.email ?? '',
     relacion: contacto.relacion ?? '',
     responsable_legal: Boolean(contacto.responsable_legal),
@@ -106,6 +107,7 @@ export const filaAContacto = (fila, titular = null, incluirResponsableLegal = tr
       nombre: fila.nombre.trim(),
       apellido: fila.apellido.trim(),
       telefono: phoneDigits(fila.telefono),
+      acepta_whatsapp: Boolean(fila.acepta_whatsapp),
       email: fila.email.trim() || null,
       ...datosDomicilio,
     },
@@ -172,6 +174,7 @@ export const getContactsPayload = (entidad) => (entidad?.vinculos_familiares ?? 
     apellido: c.persona?.apellido ?? '',
     dni: c.persona?.dni ?? '',
     telefono: c.persona?.telefono ?? '',
+    acepta_whatsapp: Boolean(c.persona?.acepta_whatsapp),
     email: c.persona?.email ?? null,
     ...(c.persona?.domicilio_calle && c.persona?.domicilio_numero && c.persona?.domicilio_localidad
       ? {

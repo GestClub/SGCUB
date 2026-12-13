@@ -8,11 +8,13 @@ import { PrimaryButton, SecondaryButton } from '../personas/tabs/parts'
 import { bindPhone } from '../socios/socioForm'
 import { formatDni, phoneDigits, phoneError } from '../personas/format'
 import { getTiposRelacionFamiliar } from '../../api/personasConfig'
+import WhatsAppConsentCheckbox from '../shared/WhatsAppConsentCheckbox'
 import { RELATIONS, sonMismoDomicilio, tieneDatosDomicilioParciales, tieneDomicilioRegistrado } from './contacts'
 
 const contactoVacio = {
   dni: '',
   telefono: '',
+  acepta_whatsapp: false,
   nombre: '',
   apellido: '',
   email: '',
@@ -71,6 +73,7 @@ const personaAFormulario = (persona, domicilioTitular) => ({
   nombre: persona.nombre ?? '',
   apellido: persona.apellido ?? '',
   telefono: persona.telefono ?? '',
+  acepta_whatsapp: Boolean(persona.acepta_whatsapp),
   email: persona.email ?? '',
   mismo_domicilio: sonMismoDomicilio(persona, domicilioTitular),
   domicilio_calle: persona.domicilio_calle ?? '',
@@ -259,6 +262,7 @@ export default function ContactModal({
         persona: {
           dni: form.dni,
           telefono: phoneDigits(form.telefono),
+          acepta_whatsapp: Boolean(form.acepta_whatsapp),
           nombre: form.nombre,
           apellido: form.apellido,
           email: form.email || null,
@@ -425,6 +429,13 @@ export default function ContactModal({
               disabled={saving}
             />
           </InputField>
+          <WhatsAppConsentCheckbox
+            id="contacto-acepta-whatsapp"
+            className="sm:col-span-2"
+            checked={form.acepta_whatsapp}
+            onChange={(checked) => change('acepta_whatsapp')({ target: { type: 'checkbox', checked } })}
+            disabled={saving}
+          />
           <InputField id="relacion" label="Vínculo" required error={fieldErrors.relacion} className={!mostrarResponsableLegal ? 'sm:col-span-2' : ''}>
             <select {...fieldProps('relacion', fieldErrors)} className={inputClass(Boolean(fieldErrors.relacion))} value={form.relacion} onChange={change('relacion')} disabled={saving}>
               <option value="" disabled>Elegí el vínculo</option>
