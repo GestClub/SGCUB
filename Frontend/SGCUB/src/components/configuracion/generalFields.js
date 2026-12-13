@@ -18,7 +18,16 @@ export const NOTIFICATION_FIELDS = [
   'notificar_modificacion_cuota',
   'notificar_comprobante_pago',
   'notificar_cumpleanos',
+  'notificar_documentacion_por_vencer',
 ]
+
+export const CHANNEL_LABELS = {
+  MAIL: 'Email',
+  WHATSAPP: 'WhatsApp',
+  AMBOS: 'Email y WhatsApp',
+}
+
+const CHANNEL_FIELDS = ['canal_comprobante_pago', 'canal_recordatorio_vencimiento', 'canal_documentacion_por_vencer']
 
 export const GENERAL_FIELD_LABELS = {
   club_nombre: 'Nombre del club',
@@ -39,6 +48,22 @@ export const GENERAL_FIELD_LABELS = {
   email_firma: 'Firma de los mails',
   email_limite_diario: 'Límite de emails en 24 horas',
   email_reserva_critica: 'Emails reservados para comprobantes',
+  canal_comprobante_pago: 'Canal de los comprobantes de pago',
+  canal_recordatorio_vencimiento: 'Canal del recordatorio de vencimiento',
+  notificar_documentacion_por_vencer: 'Aviso de documentación por vencer',
+  dias_notificar_documentacion: 'Días de anticipación del aviso de documentación',
+  canal_documentacion_por_vencer: 'Canal del aviso de documentación',
+  whatsapp_habilitado: 'Servicio de WhatsApp habilitado',
+  mostrar_whatsapp_en_notificar: 'Mostrar WhatsApp al notificar desde las tablas',
+  whatsapp_limite_diario: 'Límite de WhatsApp en 24 horas',
+  whatsapp_reserva_critica: 'WhatsApp reservados para comprobantes',
+  procesar_comprobantes_whatsapp: 'Procesar comprobantes recibidos por WhatsApp',
+  notificar_rechazo_comprobante: 'Aviso de comprobante rechazado',
+  mensaje_respuesta_comprobante: 'Respuesta al recibir un comprobante',
+  mensaje_respuesta_no_comprobante: 'Respuesta a mensajes que no son comprobantes',
+  club_cbu: 'CBU o CVU del club',
+  club_alias: 'Alias del club',
+  dias_retencion_comprobantes: 'Días de retención de los comprobantes',
   ruta_backup: 'Carpeta de backup',
 }
 
@@ -60,6 +85,8 @@ const formatGeneralValue = (value) => {
   return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH)}…` : text
 }
 
+const displayValue = (field, value) => (CHANNEL_FIELDS.includes(field) ? CHANNEL_LABELS[value] ?? value : value)
+
 // 'Calle 8 4100, Piso 2 B, Berisso': the locality name is only known for the saved address
 const formatAddress = (values, localityName) => {
   const street = [values.domicilio_calle, values.domicilio_numero].filter(Boolean).join(' ')
@@ -77,8 +104,8 @@ export const generalChangeRows = ({ changes, general, draft }) => {
     .map((field) => ({
       key: field,
       label: GENERAL_FIELD_LABELS[field],
-      before: formatGeneralValue(general[field]),
-      after: formatGeneralValue(draft.general[field]),
+      before: formatGeneralValue(displayValue(field, general[field])),
+      after: formatGeneralValue(displayValue(field, draft.general[field])),
     }))
   if (changes.general.some((field) => ADDRESS_FIELDS.includes(field))) {
     const sameLocality = String(draft.general.domicilio_localidad ?? '') === String(general.domicilio_localidad ?? '')
