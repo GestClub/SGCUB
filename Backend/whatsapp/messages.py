@@ -42,8 +42,56 @@ def receipt_message(delivery):
     )
 
 
+def reader_and_member(delivery):
+    data = delivery.datos_whatsapp or {}
+    persona = delivery.socio.persona
+    return data.get("nombre") or persona.nombre.strip(), full_name(persona)
+
+
+def due_reminder_message(delivery):
+    from finanzas.receipts import render_period_label
+    from finanzas.services import pending_amounts
+
+    cuota = delivery.cuota
+    reader, member = reader_and_member(delivery)
+    period = render_period_label(str(cuota.periodo))
+    amount = plain_amount(pending_amounts([cuota]).get(cuota.pk, 0))
+    due_date = (delivery.datos_whatsapp or {}).get("vencimiento", "")
+    text = (
+        f"Hola {reader}, te recordamos que la cuota {period} de {member} por ${amount} vence el {due_date}. "
+        f"Si ya la abonaste, desestimá este mensaje. {club_display_name()}."
+    )
+    return OutgoingMessage(
+        usage=UsoPlantilla.RECORDATORIO_CUOTA,
+        params=[reader, period, member, amount, due_date],
+        text=text,
+    )
+
+
+def document_message(delivery):
+    data = delivery.datos_whatsapp or {}
+    reader, member = reader_and_member(delivery)
+    document = data.get("documento", "")
+    due_date = data.get("vencimiento", "")
+    if data.get("vencido"):
+        text = (
+            f"Hola {reader}, el documento {document} de {member} se encuentra vencido desde el {due_date}. "
+            "Presentá la documentación actualizada en la secretaría del club."
+        )
+        usage = UsoPlantilla.DOCUMENTACION_VENCIDA
+    else:
+        text = (
+            f"Hola {reader}, el documento {document} de {member} vence el {due_date}. "
+            "Para mantener la habilitación, presentá la documentación actualizada en la secretaría del club."
+        )
+        usage = UsoPlantilla.DOCUMENTACION_POR_VENCER
+    return OutgoingMessage(usage=usage, params=[reader, document, member, due_date], text=text)
+
+
 MESSAGE_BUILDERS = {
     TipoNotificacion.COMPROBANTE_PAGO: receipt_message,
+    TipoNotificacion.RECORDATORIO_VENCIMIENTO: due_reminder_message,
+    TipoNotificacion.DOCUMENTACION: document_message,
 }
 
 

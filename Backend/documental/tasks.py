@@ -3,7 +3,7 @@ from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 from configuracion.models import ConfiguracionGeneral
 from comunicaciones.mail_queue import day_end, day_start, enqueue_notification
-from comunicaciones.models import TipoNotificacion
+from comunicaciones.models import CanalNotificacion, TipoNotificacion
 from .models import Documento, EstadoDocumento
 
 logger = logging.getLogger(__name__)
@@ -34,16 +34,18 @@ def refresh_document_states(enviar_alertas=True):
     )
     total_actualizados = vencidos_actualizados + vigentes_actualizados
 
-    if not enviar_alertas:
+    config = ConfiguracionGeneral.load()
+    if not enviar_alertas or not config.notificar_documentacion_por_vencer:
         return {
             "documentos_actualizados": total_actualizados,
             "alertas_enviadas": 0,
         }
 
-    # Alertas preventivas
-    config = ConfiguracionGeneral.load()
-    dias_alerta = config.dias_alerta_documentos or 30
+    from whatsapp.queue import enqueue_whatsapp_notification, notification_channels
+
+    dias_alerta = config.dias_notificar_documentacion or 30
     club = config.club_nombre
+    channels = notification_channels(config.canal_documentacion_por_vencer, config)
 
     latest_docs = Documento.objects.filter(
         persona=OuterRef("persona"),
@@ -86,9 +88,9 @@ def refresh_document_states(enviar_alertas=True):
         vencimiento = timezone.localtime(doc.fecha_vencimiento).date()
         dias_restantes = (vencimiento - today).days
 
-        # Notificar a los 'dias_alerta' días exactos (ej. 30 días) o el día exacto de vencimiento (0 días)
-        if dias_restantes == dias_alerta or dias_restantes == 0:
-            if dias_restantes == dias_alerta and doc.alerta_previa_enviada:
+        es_previa = 0 < dias_restantes <= dias_alerta
+        if es_previa or dias_restantes == 0:
+            if es_previa and doc.alerta_previa_enviada:
                 continue
             if dias_restantes == 0 and doc.alerta_vencido_enviada:
                 continue
@@ -115,14 +117,24 @@ def refresh_document_states(enviar_alertas=True):
             expira_en = day_end(vencimiento) if dias_restantes == 0 else day_start(vencimiento)
             enviado = False
             if socio:
-                enqueue_notification(
-                    titulo=titulo,
-                    asunto=asunto,
-                    contenido=contenido,
-                    tipo=TipoNotificacion.DOCUMENTACION,
-                    socios=[socio],
-                    expira_en=expira_en,
-                )
+                if CanalNotificacion.MAIL in channels:
+                    enqueue_notification(
+                        titulo=titulo,
+                        asunto=asunto,
+                        contenido=contenido,
+                        tipo=TipoNotificacion.DOCUMENTACION,
+                        socios=[socio],
+                        expira_en=expira_en,
+                    )
+                if CanalNotificacion.WHATSAPP in channels:
+                    enqueue_whatsapp_notification(
+                        titulo=titulo,
+                        contenido=contenido,
+                        tipo=TipoNotificacion.DOCUMENTACION,
+                        socios=[socio],
+                        expira_en=expira_en,
+                        datos={"documento": tipo_nombre, "vencimiento": venc_str, "vencido": dias_restantes == 0},
+                    )
                 enviado = True
                 alertas_enviadas += 1
             elif persona.email and "@" in persona.email:
@@ -138,7 +150,7 @@ def refresh_document_states(enviar_alertas=True):
                 alertas_enviadas += 1
 
             if enviado:
-                if dias_restantes == dias_alerta:
+                if es_previa:
                     doc.alerta_previa_enviada = True
                     doc.save(update_fields=["alerta_previa_enviada"])
                 elif dias_restantes == 0:

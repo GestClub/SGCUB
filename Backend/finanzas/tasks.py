@@ -517,10 +517,12 @@ def send_scheduled_due_reminders(today=None):
     from django.db.models import Q
     from configuracion.models import ConfiguracionGeneral
     from comunicaciones.mail_queue import day_start, enqueue_notification
-    from comunicaciones.models import TipoNotificacion
+    from comunicaciones.models import CanalNotificacion, TipoNotificacion
+    from whatsapp.queue import enqueue_whatsapp_notification, notification_channels
 
     today = today or timezone.localdate()
     config = ConfiguracionGeneral.load()
+    channels = notification_channels(config.canal_recordatorio_vencimiento, config)
     if not config.notificar_recordatorio_vencimiento:
         return {"avisos_enviados": 0, "motivo": "notificar_recordatorio_vencimiento desactivado"}
 
@@ -582,15 +584,26 @@ def send_scheduled_due_reminders(today=None):
             f"{club}"
         )
 
-        enqueue_notification(
-            titulo=titulo,
-            asunto=asunto,
-            contenido=contenido,
-            tipo=TipoNotificacion.RECORDATORIO_VENCIMIENTO,
-            socios=[socio],
-            cuota=cuota,
-            expira_en=day_start(vencimiento),
-        )
+        if CanalNotificacion.MAIL in channels:
+            enqueue_notification(
+                titulo=titulo,
+                asunto=asunto,
+                contenido=contenido,
+                tipo=TipoNotificacion.RECORDATORIO_VENCIMIENTO,
+                socios=[socio],
+                cuota=cuota,
+                expira_en=day_start(vencimiento),
+            )
+        if CanalNotificacion.WHATSAPP in channels:
+            enqueue_whatsapp_notification(
+                titulo=titulo,
+                contenido=contenido,
+                tipo=TipoNotificacion.RECORDATORIO_VENCIMIENTO,
+                socios=[socio],
+                cuota=cuota,
+                expira_en=day_start(vencimiento),
+                datos={"vencimiento": venc_str},
+            )
         enviados += 1
 
     return {"avisos_enviados": enviados, "cuotas_impagas": len(cuotas_impagas)}

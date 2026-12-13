@@ -6312,3 +6312,89 @@ class WhatsAppPaymentReceiptTest(PagoTestBase):
 		params = client.send_template.call_args.args[3]
 		self.assertEqual(params[1], "1.000,00")
 		self.assertEqual(params[3], f"{comprobante.numero:08d}")
+
+
+@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="token", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="WABA")
+class WhatsAppDueReminderTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from configuracion.models import ConfiguracionGeneral
+		self.socio.persona.email = "juan.paz@example.com"
+		self.socio.persona.telefono = "2215551234"
+		self.socio.persona.acepta_whatsapp = True
+		self.socio.persona.save()
+		self.config = ConfiguracionGeneral.load()
+		self.config.notificar_recordatorio_vencimiento = True
+		self.config.dias_recordatorio_vencimiento = 3
+		self.config.whatsapp_habilitado = True
+		self.config.save()
+		self.today = timezone.localdate()
+		self.agosto.fecha_venc1 = self.today + timedelta(days=3)
+		self.agosto.save(update_fields=["fecha_venc1"])
+
+	def deliveries(self):
+		from comunicaciones.models import EnvioNotificacion
+		return EnvioNotificacion.objects.filter(socio=self.socio, cuota=self.agosto)
+
+	def test_whatsapp_channel_queues_only_whatsapp_with_due_date(self):
+		from comunicaciones.models import CanalNotificacion
+		from finanzas.tasks import send_scheduled_due_reminders
+
+		self.config.canal_recordatorio_vencimiento = "WHATSAPP"
+		self.config.save()
+		send_scheduled_due_reminders(today=self.today)
+
+		delivery = self.deliveries().get()
+		self.assertEqual(delivery.canal, CanalNotificacion.WHATSAPP)
+		self.assertEqual(delivery.datos_whatsapp["vencimiento"], self.agosto.fecha_venc1.strftime("%d/%m/%Y"))
+
+	def test_both_channels_queue_email_and_whatsapp(self):
+		from comunicaciones.models import CanalNotificacion
+		from finanzas.tasks import send_scheduled_due_reminders
+
+		self.config.canal_recordatorio_vencimiento = "AMBOS"
+		self.config.save()
+		send_scheduled_due_reminders(today=self.today)
+
+		self.assertEqual(set(self.deliveries().values_list("canal", flat=True)), {CanalNotificacion.MAIL, CanalNotificacion.WHATSAPP})
+
+	def test_whatsapp_falls_back_to_email_when_disabled(self):
+		from comunicaciones.models import CanalNotificacion
+		from finanzas.tasks import send_scheduled_due_reminders
+
+		self.config.canal_recordatorio_vencimiento = "WHATSAPP"
+		self.config.whatsapp_habilitado = False
+		self.config.save()
+		send_scheduled_due_reminders(today=self.today)
+
+		self.assertEqual(list(self.deliveries().values_list("canal", flat=True)), [CanalNotificacion.MAIL])
+
+	def test_reminder_template_receives_due_date(self):
+		from unittest.mock import MagicMock
+		from finanzas.tasks import send_scheduled_due_reminders
+		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, PlantillaWhatsApp, UsoPlantilla
+		from whatsapp.queue import dispatch_batch
+
+		self.config.canal_recordatorio_vencimiento = "WHATSAPP"
+		self.config.save()
+		PlantillaWhatsApp.objects.create(
+			nombre="recordatorio_cuota", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY,
+			estado=EstadoPlantilla.APPROVED, uso=UsoPlantilla.RECORDATORIO_CUOTA,
+		)
+		send_scheduled_due_reminders(today=self.today)
+		client = MagicMock()
+		client.send_template.return_value = "wamid.D"
+		dispatch_batch(client)
+
+		params = client.send_template.call_args.args[3]
+		self.assertEqual(params[4], self.agosto.fecha_venc1.strftime("%d/%m/%Y"))
+
+	def test_second_run_does_not_duplicate_reminders(self):
+		from finanzas.tasks import send_scheduled_due_reminders
+
+		self.config.canal_recordatorio_vencimiento = "AMBOS"
+		self.config.save()
+		send_scheduled_due_reminders(today=self.today)
+		send_scheduled_due_reminders(today=self.today)
+
+		self.assertEqual(self.deliveries().count(), 2)

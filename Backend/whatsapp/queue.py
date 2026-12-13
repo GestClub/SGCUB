@@ -61,7 +61,7 @@ def notification_channels(channel, configuration=None):
     return channels
 
 
-def queue_whatsapp(notificacion, socio, prioridad=PrioridadEnvio.ALTA, **extra):
+def queue_whatsapp(notificacion, socio, prioridad=PrioridadEnvio.ALTA, datos=None, **extra):
     delivery = EnvioNotificacion(
         notificacion=notificacion,
         socio=socio,
@@ -77,6 +77,7 @@ def queue_whatsapp(notificacion, socio, prioridad=PrioridadEnvio.ALTA, **extra):
             "persona_id": contact.persona.pk,
             "nombre": contact.nombre,
             "destinatario": contact.destinatario,
+            **(datos or {}),
         }
     else:
         delivery.estado = EstadoNotificacion.FALLIDA
@@ -102,7 +103,15 @@ def request_dispatch():
 
 
 def enqueue_whatsapp_notification(
-    titulo, contenido, tipo, socios=(), prioridad=PrioridadEnvio.ALTA, cuota=None, comprobante=None, expira_en=None
+    titulo,
+    contenido,
+    tipo,
+    socios=(),
+    prioridad=PrioridadEnvio.ALTA,
+    cuota=None,
+    comprobante=None,
+    expira_en=None,
+    datos=None,
 ):
     notificacion = Notificacion.objects.create(
         titulo=titulo,
@@ -113,7 +122,7 @@ def enqueue_whatsapp_notification(
     )
     extra = {"cuota": cuota, "comprobante": comprobante, "expira_en": expira_en}
     for socio in socios:
-        queue_whatsapp(notificacion, socio, prioridad=prioridad, **extra)
+        queue_whatsapp(notificacion, socio, prioridad=prioridad, datos=datos, **extra)
     notificacion.estado = refresh_notification_state(notificacion.pk)
     request_dispatch()
     return notificacion
