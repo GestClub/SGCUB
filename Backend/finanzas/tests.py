@@ -6398,3 +6398,117 @@ class WhatsAppDueReminderTest(PagoTestBase):
 		send_scheduled_due_reminders(today=self.today)
 
 		self.assertEqual(self.deliveries().count(), 2)
+
+
+@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="token", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="WABA")
+class WhatsAppNoticeTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from configuracion.models import ConfiguracionGeneral
+		self.socio.persona.telefono = "2215551234"
+		self.socio.persona.acepta_whatsapp = True
+		self.socio.persona.save()
+		config = ConfiguracionGeneral.load()
+		config.whatsapp_habilitado = True
+		config.save()
+		self.agosto.estado_cuota = EstadoCuotaChoices.VENCIDA_1
+		self.agosto.save(update_fields=["estado_cuota"])
+
+	def approve(self, usage, name):
+		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, PlantillaWhatsApp
+		return PlantillaWhatsApp.objects.create(
+			nombre=name, idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.APPROVED, uso=usage,
+		)
+
+	def preview(self, **data):
+		return self.client.post(reverse("whatsapp-avisos-preparar"), data, format="json")
+
+	def test_overdue_notice_lists_recipients_with_their_variables(self):
+		response = self.preview(uso="CUOTAS_VENCIDAS", socios=[self.socio.pk])
+
+		self.assertEqual(response.status_code, 200, response.data)
+		recipient = response.data["destinatarios"][0]
+		self.assertEqual(recipient["parametros"], ["Juan", "1", "Juan Paz", "1.000,00"])
+		self.assertTrue(response.data["habilitado"])
+		self.assertIsNone(response.data["plantilla"])
+
+	def test_members_without_consent_or_debt_are_excluded_with_reason(self):
+		from whatsapp.contacts import NO_CONSENT
+		other = Socio.objects.create(persona=Persona.objects.create(nombre="Eva", apellido="Sol", dni="56789013", telefono="2215559999"))
+
+		response = self.preview(uso="DEUDA", socios=[self.socio.pk, other.pk])
+		reasons = {item["socio"]: item["motivo"] for item in response.data["excluidos"]}
+		self.assertEqual(reasons, {other.pk: NO_CONSENT})
+
+		self.agosto.estado_cuota = EstadoCuotaChoices.EN_FECHA
+		self.agosto.save(update_fields=["estado_cuota"])
+		response = self.preview(uso="DEUDA", socios=[self.socio.pk])
+		self.assertEqual(response.data["excluidos"][0]["motivo"], "No registra deuda vencida")
+
+	def test_due_reminder_uses_the_first_due_date_and_skips_overdue_cuotas(self):
+		today = timezone.localdate()
+		self.septiembre.fecha_venc1 = today + timedelta(days=5)
+		self.septiembre.fecha_venc2 = today + timedelta(days=10)
+		self.septiembre.save(update_fields=["fecha_venc1", "fecha_venc2"])
+
+		response = self.preview(uso="RECORDATORIO_CUOTA", cuotas=[self.septiembre.pk, self.agosto.pk])
+
+		self.assertEqual(response.data["destinatarios"][0]["parametros"][4], self.septiembre.fecha_venc1.strftime("%d/%m/%Y"))
+		self.assertEqual(response.data["excluidos"][0]["motivo"], "La cuota ya venció")
+
+	def test_invalid_requests_are_rejected(self):
+		self.assertEqual(self.preview(uso="RECIBO_PAGO", socios=[self.socio.pk]).status_code, 400)
+		self.assertEqual(self.preview(uso="RECORDATORIO_CUOTA", socios=[self.socio.pk]).status_code, 400)
+		self.assertEqual(self.preview(uso="DEUDA", socios=["x"]).status_code, 400)
+
+	def test_send_requires_an_approved_template(self):
+		response = self.client.post(reverse("whatsapp-avisos"), {"uso": "DEUDA", "socios": [self.socio.pk]}, format="json")
+
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("plantilla aprobada", response.data["detail"])
+
+	def test_send_queues_and_dispatches_the_template(self):
+		from unittest.mock import MagicMock
+		from comunicaciones.models import EnvioNotificacion, EstadoNotificacion, OrigenNotificacion
+		from whatsapp.queue import dispatch_batch
+
+		self.approve("DEUDA", "aviso_deuda")
+		response = self.client.post(reverse("whatsapp-avisos"), {"uso": "DEUDA", "socios": [self.socio.pk]}, format="json")
+
+		self.assertEqual(response.status_code, 201, response.data)
+		delivery = EnvioNotificacion.objects.get(notificacion_id=response.data["id"])
+		self.assertEqual((delivery.datos_whatsapp["uso"], delivery.notificacion.origen), ("DEUDA", OrigenNotificacion.MANUAL))
+		client = MagicMock()
+		client.send_template.return_value = "wamid.N"
+		dispatch_batch(client)
+
+		delivery.refresh_from_db()
+		self.assertEqual(delivery.estado, EstadoNotificacion.ENVIADA)
+		self.assertEqual(client.send_template.call_args.args[3][1:3], ["Juan Paz", "1.000,00"])
+
+	def test_notice_is_cancelled_when_the_debt_was_paid_before_sending(self):
+		from unittest.mock import MagicMock
+		from comunicaciones.models import EnvioNotificacion, EstadoNotificacion
+		from whatsapp.queue import dispatch_batch
+
+		self.approve("CUOTAS_VENCIDAS", "aviso_cuotas_vencidas")
+		response = self.client.post(reverse("whatsapp-avisos"), {"uso": "CUOTAS_VENCIDAS", "socios": [self.socio.pk]}, format="json")
+		self.agosto.estado_cuota = EstadoCuotaChoices.PAGA
+		self.agosto.save(update_fields=["estado_cuota"])
+		client = MagicMock()
+		dispatch_batch(client)
+
+		delivery = EnvioNotificacion.objects.get(notificacion_id=response.data["id"])
+		self.assertEqual((delivery.estado, delivery.detalle_fallo), (EstadoNotificacion.CANCELADA, "No tiene cuotas vencidas"))
+		client.send_template.assert_not_called()
+
+	def test_send_is_rejected_when_notices_are_hidden(self):
+		from configuracion.models import ConfiguracionGeneral
+		config = ConfiguracionGeneral.load()
+		config.mostrar_whatsapp_en_notificar = False
+		config.save()
+		self.approve("DEUDA", "aviso_deuda")
+
+		response = self.client.post(reverse("whatsapp-avisos"), {"uso": "DEUDA", "socios": [self.socio.pk]}, format="json")
+
+		self.assertEqual(response.status_code, 400)

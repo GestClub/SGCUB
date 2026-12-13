@@ -8,4 +8,6 @@ urlpatterns = [
     path("plantillas/", views.template_list, name="whatsapp-plantillas"),
     path("plantillas/sincronizar/", views.sync_templates_view, name="whatsapp-plantillas-sincronizar"),
     path("plantillas/<int:pk>/", views.template_detail, name="whatsapp-plantilla-detalle"),
+    path("avisos/preparar/", views.notice_preview, name="whatsapp-avisos-preparar"),
+    path("avisos/", views.notice_send, name="whatsapp-avisos"),
 ]

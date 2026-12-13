@@ -25,6 +25,7 @@ DEFAULT_USES = {
     "aviso_cuotas_vencidas": UsoPlantilla.CUOTAS_VENCIDAS,
     "aviso_deuda": UsoPlantilla.DEUDA,
     "documentacion_vencida": UsoPlantilla.DOCUMENTACION_VENCIDA,
+    "documentacion_pendiente": UsoPlantilla.DOCUMENTACION_PENDIENTE,
     "comprobante_rechazado": UsoPlantilla.COMPROBANTE_RECHAZADO,
     "comunicado_general": UsoPlantilla.COMUNICADO,
 }

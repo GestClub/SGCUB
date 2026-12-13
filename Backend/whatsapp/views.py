@@ -10,9 +10,10 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from .client import WhatsAppError
-from .models import CategoriaPlantilla, PlantillaWhatsApp
+from .models import CategoriaPlantilla, PlantillaWhatsApp, UsoPlantilla
+from .notices import NoticeError, notices_enabled, prepare_notice, send_notice
 from .serializers import PlantillaWhatsAppSerializer
-from .services import integration_status, sync_templates
+from .services import approved_template, integration_status, sync_templates
 from .webhook import handle_payload, verify_signature
 
 logger = logging.getLogger(__name__)
@@ -95,3 +96,53 @@ def sync_templates_view(request):
     except WhatsAppError as exc:
         return Response({"detail": exc.user_message}, status=502)
     return Response(result)
+
+
+def _id_list(value):
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list):
+        raise NoticeError("Se esperaba una lista de identificadores.")
+    try:
+        return [int(item) for item in value]
+    except (TypeError, ValueError):
+        raise NoticeError("Los identificadores deben ser números.")
+
+
+def _notice_request(data):
+    return str(data.get("uso") or ""), _id_list(data.get("socios")), _id_list(data.get("cuotas"))
+
+
+def _public(recipient):
+    return {key: value for key, value in recipient.items() if key != "envio"}
+
+
+@extend_schema(tags=["WhatsApp"], summary="Prepara un aviso por WhatsApp y muestra a quiénes llega")
+@api_view(["POST"])
+def notice_preview(request):
+    try:
+        usage, socio_ids, cuota_ids = _notice_request(request.data)
+        recipients, excluded = prepare_notice(usage, socio_ids, cuota_ids)
+    except NoticeError as exc:
+        return Response({"detail": str(exc)}, status=400)
+    template = approved_template(usage)
+    return Response({
+        "uso": usage,
+        "uso_display": UsoPlantilla(usage).label,
+        "habilitado": notices_enabled(),
+        "plantilla": PlantillaWhatsAppSerializer(template).data if template else None,
+        "destinatarios": [_public(recipient) for recipient in recipients],
+        "excluidos": excluded,
+    })
+
+
+@extend_schema(tags=["WhatsApp"], summary="Encola un aviso por WhatsApp con una plantilla aprobada")
+@api_view(["POST"])
+def notice_send(request):
+    user = request.user if request.user.is_authenticated else None
+    try:
+        usage, socio_ids, cuota_ids = _notice_request(request.data)
+        notificacion, recipients, excluded = send_notice(usage, socio_ids, cuota_ids, user=user)
+    except NoticeError as exc:
+        return Response({"detail": str(exc)}, status=400)
+    return Response({"id": notificacion.pk, "enviados": len(recipients), "excluidos": len(excluded)}, status=201)

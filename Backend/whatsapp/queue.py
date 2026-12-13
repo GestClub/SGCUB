@@ -22,7 +22,7 @@ from padron.models import Persona
 
 from .client import WhatsAppClient, WhatsAppError
 from .contacts import resolve_whatsapp_contact
-from .messages import build_message
+from .messages import NoticeUnavailable, build_message
 from .models import DireccionMensaje, EstadoMensaje, MensajeWhatsApp, UsoPlantilla
 from .services import (
     approved_template,
@@ -45,6 +45,7 @@ RETRYABLE_CODES = {"130429", "131056", "131000", "131016", "131048", "1", "2"}
 
 QUEUED = "queued"
 SENT = "sent"
+CANCELLED = "cancelled"
 
 
 def whatsapp_available(configuration=None):
@@ -178,7 +179,11 @@ def deliver(delivery, client, configuration, used):
     if not phone:
         mark_failed(delivery, "El envío no tiene un teléfono de destino")
         return None
-    message = build_message(delivery)
+    try:
+        message = build_message(delivery)
+    except NoticeUnavailable as exc:
+        mark_cancelled(delivery, str(exc))
+        return CANCELLED
     if message is None:
         mark_failed(delivery, "Este tipo de aviso todavía no se puede enviar por WhatsApp")
         return None
@@ -256,6 +261,8 @@ def dispatch_batch(client=None):
                     used += 1
             elif result == QUEUED:
                 summary["en_espera"] += 1
+            elif result == CANCELLED:
+                summary["cancelados"] += 1
             else:
                 summary["fallidos"] += 1
     return summary

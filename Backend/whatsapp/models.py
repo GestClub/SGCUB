@@ -23,6 +23,7 @@ class UsoPlantilla(models.TextChoices):
     CUOTAS_VENCIDAS = "CUOTAS_VENCIDAS", "Cuotas vencidas"
     DEUDA = "DEUDA", "Deuda"
     DOCUMENTACION_VENCIDA = "DOCUMENTACION_VENCIDA", "Documentación vencida"
+    DOCUMENTACION_PENDIENTE = "DOCUMENTACION_PENDIENTE", "Documentación pendiente"
     COMPROBANTE_RECHAZADO = "COMPROBANTE_RECHAZADO", "Comprobante rechazado"
     COMUNICADO = "COMUNICADO", "Comunicado general"
 

@@ -1086,3 +1086,22 @@ class DocumentAlertChannelTest(APITestCase):
         refresh_document_states()
 
         self.assertEqual(set(self.deliveries().values_list("canal", flat=True)), {CanalNotificacion.MAIL, CanalNotificacion.WHATSAPP})
+
+
+class PendingDocumentsTextTest(APITestCase):
+    def test_lists_missing_and_expired_documents(self):
+        from padron.models import Persona
+
+        from .services import pending_documents_text
+
+        persona = Persona.objects.create(nombre="Tomás", apellido="Ruiz", dni="46111222")
+        TipoDocumento.objects.create(nombre="DNI escaneado", obligatorio=True)
+        apto = TipoDocumento.objects.create(nombre="Apto Físico", requiere_vencimiento=True)
+        TipoDocumento.objects.create(nombre="Solo docentes", obligatorio=True, aplica_jugador=False)
+        vencimiento = timezone.now() - timedelta(days=3)
+        Documento.objects.create(persona=persona, tipo_documento=apto, fecha_vencimiento=vencimiento)
+
+        self.assertEqual(
+            pending_documents_text(persona),
+            f"Apto Físico (vencido el {timezone.localtime(vencimiento):%d/%m/%Y}), DNI escaneado (sin presentar)",
+        )
