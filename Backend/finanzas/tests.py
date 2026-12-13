@@ -6272,3 +6272,43 @@ class ClubLogoPdfTests(TestCase):
 
 		self.assertTrue(club_logo_path().endswith("escudo-sin-fondo.png"))
 		self.assertIsNotNone(get_club_logo_flowable())
+
+
+@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="token", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="WABA")
+class WhatsAppPaymentReceiptTest(PagoTestBase):
+	def test_receipt_is_sent_by_whatsapp_with_the_pdf(self):
+		from unittest.mock import MagicMock
+		from comunicaciones.models import EstadoNotificacion, PrioridadEnvio
+		from configuracion.models import ConfiguracionGeneral
+		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, PlantillaWhatsApp, UsoPlantilla
+		from whatsapp.queue import dispatch_batch
+		from whatsapp.tasks import send_payment_receipt
+
+		self.socio.persona.telefono = "2215551234"
+		self.socio.persona.acepta_whatsapp = True
+		self.socio.persona.save()
+		config = ConfiguracionGeneral.load()
+		config.whatsapp_habilitado = True
+		config.save()
+		PlantillaWhatsApp.objects.create(
+			nombre="recibo_pago", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.APPROVED,
+			uso=UsoPlantilla.RECIBO_PAGO, componentes=[{"type": "HEADER", "format": "DOCUMENT"}],
+		)
+		pago, comprobante = register_payment(
+			self.socio.pk, [self.agosto.pk], [{"medio_de_pago": "Efectivo", "monto": "1000.00"}], Decimal("1000.00"), "Abono",
+		)
+		client = MagicMock()
+		client.upload_media.return_value = "MEDIA"
+		client.send_template.return_value = "wamid.R"
+
+		notification = send_payment_receipt(comprobante.pk)
+		dispatch_batch(client)
+
+		delivery = notification.envios.get()
+		self.assertEqual((delivery.prioridad, delivery.estado), (PrioridadEnvio.CRITICA, EstadoNotificacion.ENVIADA))
+		file_bytes, mime_type, filename = client.upload_media.call_args.args
+		self.assertTrue(file_bytes.startswith(b"%PDF"))
+		self.assertEqual(mime_type, "application/pdf")
+		params = client.send_template.call_args.args[3]
+		self.assertEqual(params[1], "1.000,00")
+		self.assertEqual(params[3], f"{comprobante.numero:08d}")
