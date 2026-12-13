@@ -12,6 +12,7 @@ ERROR_MESSAGES = {
     130429: "Se superó el límite de velocidad de envío. Se reintentará más tarde.",
     131056: "Se enviaron demasiados mensajes al mismo número en poco tiempo.",
     131064: "Meta restringió el envío de plantillas de utilidad por mal uso.",
+    131031: "La cuenta de WhatsApp Business está bloqueada para enviar. Revisá el estado de salud de la cuenta (medio de pago, perfil o verificación del negocio).",
     131030: "El destinatario no está en la lista de números autorizados del número de prueba.",
     131051: "Tipo de mensaje no admitido.",
     190: "El token de acceso de WhatsApp venció o no es válido.",
@@ -203,4 +204,8 @@ class WhatsAppClient:
         )
 
     def get_account_status(self):
-        return self._get_fields(self.waba_id, ["name", "service_pricing_policy"], fallback_fields=["name"])
+        return self._get_fields(
+            self.waba_id,
+            ["name", "service_pricing_policy", "health_status", "business_verification_status"],
+            fallback_fields=["name", "health_status"],
+        )

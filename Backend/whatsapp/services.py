@@ -130,4 +130,20 @@ def integration_status(client=None):
             data["cuenta"] = client.get_account_status()
         except WhatsAppError as exc:
             data["error"] = exc.user_message
+    data["bloqueos"] = health_problems((data["cuenta"] or {}).get("health_status"))
     return data
+
+
+def health_problems(health_status):
+    problems = []
+    for entity in (health_status or {}).get("entities") or []:
+        for error in entity.get("errors") or []:
+            problems.append(
+                {
+                    "entidad": entity.get("entity_type", ""),
+                    "codigo": error.get("error_code"),
+                    "descripcion": error.get("error_description", ""),
+                    "solucion": error.get("possible_solution", ""),
+                }
+            )
+    return problems

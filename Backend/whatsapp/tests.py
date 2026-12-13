@@ -439,3 +439,21 @@ class EstadoViewTest(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data["configurado"])
         self.assertEqual(response.data["servicio_mes"], 0)
+
+
+class HealthProblemsTest(TestCase):
+    def test_extrae_los_bloqueos_de_cada_entidad(self):
+        from .services import health_problems
+
+        health = {
+            "can_send_message": "BLOCKED",
+            "entities": [
+                {"entity_type": "WABA", "errors": [{"error_code": 141006, "error_description": "payment", "possible_solution": "add"}]},
+                {"entity_type": "PHONE_NUMBER", "can_send_message": "AVAILABLE"},
+            ],
+        }
+        self.assertEqual(
+            health_problems(health),
+            [{"entidad": "WABA", "codigo": 141006, "descripcion": "payment", "solucion": "add"}],
+        )
+        self.assertEqual(health_problems(None), [])
