@@ -290,3 +290,16 @@ if "test" in sys.argv:
     PASSWORD_HASHERS = [
         "django.contrib.auth.hashers.MD5PasswordHasher",
     ]
+
+WHATSAPP_ENABLED = os.environ.get('WHATSAPP_ENABLED', 'False').lower() in ('true', '1', 't')
+WHATSAPP_API_VERSION = os.environ.get('WHATSAPP_API_VERSION', 'v23.0')
+WHATSAPP_GRAPH_URL = os.environ.get('WHATSAPP_GRAPH_URL', 'https://graph.facebook.com')
+WHATSAPP_ACCESS_TOKEN = os.environ.get('WHATSAPP_ACCESS_TOKEN', '')
+WHATSAPP_PHONE_NUMBER_ID = os.environ.get('WHATSAPP_PHONE_NUMBER_ID', '')
+WHATSAPP_WABA_ID = os.environ.get('WHATSAPP_WABA_ID', '')
+WHATSAPP_APP_SECRET = os.environ.get('WHATSAPP_APP_SECRET', '')
+WHATSAPP_VERIFY_TOKEN = os.environ.get('WHATSAPP_VERIFY_TOKEN', '')
+WHATSAPP_TIMEOUT = int(os.environ.get('WHATSAPP_TIMEOUT', 20))
+RECEIPT_READER_PROVIDER = os.environ.get('RECEIPT_READER_PROVIDER', 'fake')
+RECEIPT_READER_MODEL = os.environ.get('RECEIPT_READER_MODEL', '')
+RECEIPT_READER_API_KEY = os.environ.get('RECEIPT_READER_API_KEY', '')
