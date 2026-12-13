@@ -32,6 +32,25 @@ export default function Sidebar({ collapsed, onToggle, mobile = false, mobileOpe
     return () => window.removeEventListener('documentacionCambiada', fetchAlertas);
   }, []);
 
+  const [pendingReceipts, setPendingReceipts] = useState(0);
+
+  useEffect(() => {
+    const fetchPendingReceipts = async () => {
+      try {
+        const { getPendingWhatsAppReceiptCount } = await import('../../api/whatsapp');
+        const data = await getPendingWhatsAppReceiptCount();
+        setPendingReceipts(data.cantidad || 0);
+      } catch {
+        setPendingReceipts(0);
+      }
+    };
+
+    fetchPendingReceipts();
+
+    window.addEventListener('comprobantesWhatsAppCambiados', fetchPendingReceipts);
+    return () => window.removeEventListener('comprobantesWhatsAppCambiados', fetchPendingReceipts);
+  }, [pathname]);
+
   const [mouseEncima, setMouseEncima] = useState(false);
   const [focoTeclado, setFocoTeclado] = useState(false);
   const hoverTimer = useRef(null);
@@ -204,6 +223,18 @@ export default function Sidebar({ collapsed, onToggle, mobile = false, mobileOpe
                     <span className="app-sidebar-subitem-icon material-symbols-outlined" aria-hidden="true">receipt_long</span>
                     <span className="app-sidebar-label text-base">Cuotas</span>
                   </span>
+                </NavLink>
+                <NavLink to="/finanzas/comprobantes-whatsapp" className={({ isActive }) => `app-sidebar-link flex items-center justify-between px-space-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors ${isActive ? 'app-sidebar-link--active' : ''}`}>
+                  <span className="app-sidebar-subitem-main">
+                    <span className="app-sidebar-subitem-icon material-symbols-outlined" aria-hidden="true">mark_chat_read</span>
+                    <span className="app-sidebar-label text-base">Comprobantes por WhatsApp</span>
+                  </span>
+                  {pendingReceipts > 0 && (
+                    <span className="app-sidebar-badges font-label-sm flex items-center">
+                      <StatusBadge badge={{ tono: 'info', label: String(pendingReceipts), title: 'Comprobantes pendientes de revisión' }} />
+                      <span className="sr-only">comprobantes pendientes de revisión</span>
+                    </span>
+                  )}
                 </NavLink>
                 <NavLink to="/resumen-financiero" className={({ isActive }) => `app-sidebar-link flex items-center justify-between px-space-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors ${isActive ? 'app-sidebar-link--active' : ''}`}>
                   <span className="app-sidebar-subitem-main">

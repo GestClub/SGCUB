@@ -31,3 +31,33 @@ export const getWhatsAppDeliveries = async () => {
   const response = await api.get(`${whatsappEndpoint}envios/`)
   return response.data
 }
+
+export const getWhatsAppReceipts = async () => {
+  const response = await api.get(`${whatsappEndpoint}comprobantes/`)
+  return response.data
+}
+
+export const getPendingWhatsAppReceiptCount = async () => {
+  const response = await api.get(`${whatsappEndpoint}comprobantes/pendientes/cantidad/`)
+  return response.data
+}
+
+export const getWhatsAppReceiptFile = async (id) => {
+  const response = await api.get(`${whatsappEndpoint}comprobantes/${id}/archivo/`, { responseType: 'blob' })
+  return response.data
+}
+
+export const getWhatsAppReceiptCuotas = async (socio, monto) => {
+  const response = await api.get(`${whatsappEndpoint}comprobantes/cuotas/`, { params: { socio, monto } })
+  return response.data
+}
+
+export const approveWhatsAppReceipt = async (id, payload) => {
+  const response = await api.post(`${whatsappEndpoint}comprobantes/${id}/aprobar/`, payload)
+  return response.data
+}
+
+export const rejectWhatsAppReceipt = async (id, motivo) => {
+  const response = await api.post(`${whatsappEndpoint}comprobantes/${id}/rechazar/`, { motivo })
+  return response.data
+}

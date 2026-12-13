@@ -6,6 +6,7 @@ const APP_NAME = 'SGCUB'
 const TITLES = [
   ['/caja', 'Caja y cobros'],
   ['/finanzas/cuotas', 'Cuotas'],
+  ['/finanzas/comprobantes-whatsapp', 'Comprobantes por WhatsApp'],
   ['/resumen-financiero', 'Resumen financiero'],
   ['/padron/socios', 'Socios'],
   ['/padron/jugadores', 'Jugadores'],

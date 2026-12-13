@@ -33,6 +33,7 @@ import DocumentacionDashboard from './pages/DocumentacionDashboard'
 import Comunicaciones from './pages/Comunicaciones'
 import HistorialComunicaciones from './pages/HistorialComunicaciones'
 import WhatsAppPage from './pages/WhatsAppPage'
+import WhatsAppReceiptsPage from './pages/WhatsAppReceiptsPage'
 import NotificacionDetail from './pages/NotificacionDetail'
 import Automatizaciones from './pages/Automatizaciones'
 import RecategorizacionRevision from './pages/RecategorizacionRevision'
@@ -149,6 +150,10 @@ export const router = createBrowserRouter([
               {
                 path: 'cuotas',
                 element: <Cuotas />,
+              },
+              {
+                path: 'comprobantes-whatsapp',
+                element: <WhatsAppReceiptsPage />,
               },
             ],
           },
