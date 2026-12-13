@@ -6512,3 +6512,11 @@ class WhatsAppNoticeTest(PagoTestBase):
 		response = self.client.post(reverse("whatsapp-avisos"), {"uso": "DEUDA", "socios": [self.socio.pk]}, format="json")
 
 		self.assertEqual(response.status_code, 400)
+
+	def test_availability_follows_the_configuration(self):
+		from configuracion.models import ConfiguracionGeneral
+		self.assertTrue(self.client.get(reverse("whatsapp-avisos-disponible")).data["habilitado"])
+		config = ConfiguracionGeneral.load()
+		config.mostrar_whatsapp_en_notificar = False
+		config.save()
+		self.assertFalse(self.client.get(reverse("whatsapp-avisos-disponible")).data["habilitado"])

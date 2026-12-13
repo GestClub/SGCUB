@@ -117,6 +117,12 @@ def _public(recipient):
     return {key: value for key, value in recipient.items() if key != "envio"}
 
 
+@extend_schema(tags=["WhatsApp"], summary="Indica si se pueden enviar avisos por WhatsApp desde las tablas")
+@api_view(["GET"])
+def notice_availability(request):
+    return Response({"habilitado": notices_enabled()})
+
+
 @extend_schema(tags=["WhatsApp"], summary="Prepara un aviso por WhatsApp y muestra a quiénes llega")
 @api_view(["POST"])
 def notice_preview(request):
