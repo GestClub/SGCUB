@@ -6539,3 +6539,49 @@ class WhatsAppNoticeTest(PagoTestBase):
 			(row["socio_nombre"], row["estado"], row["estado_mensaje"], row["plantilla"], row["tipo_tarifa"], row["telefono"]),
 			("Juan Paz", "ENVIADA", "LEIDO", "aviso_deuda", "regular", "5492215551234"),
 		)
+
+
+class SuggestSociosTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from padron.models import Categoria, Jugador, VinculoFamiliar
+		self.socio.persona.telefono = "221 555-1234"
+		self.socio.persona.save()
+		minor = Persona.objects.create(nombre="Tomás", apellido="Paz", dni="50111222", fecha_nacimiento=date(2015, 1, 1))
+		self.minor_socio = Socio.objects.create(persona=minor)
+		player = Jugador.objects.create(socio=self.minor_socio, categoria=Categoria.objects.create(nombre="Infantiles", anio_vigente=2026, genero="M"))
+		self.father = Persona.objects.create(nombre="Luis", apellido="Gómez", dni="28111222", telefono="2215550001")
+		VinculoFamiliar.objects.create(jugador=player, persona=self.father, relacion="Padre", responsable_legal=True)
+
+	def receipt(self, **values):
+		from whatsapp.receipt_readers import ReceiptData
+		return ReceiptData(is_receipt=True, **values)
+
+	def test_phone_of_the_member_suggests_cuotas_from_the_oldest_until_covering_the_amount(self):
+		from whatsapp.matching import suggest_socios
+
+		suggestions = suggest_socios("5492215551234", receipt=self.receipt(amount=Decimal("1500.00")))
+
+		self.assertEqual(suggestions[0]["socio_id"], self.socio.pk)
+		self.assertEqual(suggestions[0]["motivos"], ["El teléfono es del socio"])
+		self.assertEqual([cuota["periodo"] for cuota in suggestions[0]["cuotas"]], ["2026-08", "2026-09"])
+
+	def test_phone_of_a_relative_suggests_the_player(self):
+		from whatsapp.matching import suggest_socios
+
+		suggestions = suggest_socios("5492215550001", receipt=self.receipt(payer_name="GOMEZ LUIS"))
+
+		self.assertEqual(suggestions[0]["socio_id"], self.minor_socio.pk)
+		self.assertEqual(suggestions[0]["motivos"], ["El teléfono es de un familiar (Luis Gómez)", "El nombre del ordenante coincide"])
+
+	def test_cuit_matches_the_document_of_a_relative(self):
+		from whatsapp.matching import suggest_socios
+
+		suggestions = suggest_socios("5491100000000", receipt=self.receipt(payer_cuit="20281112223"))
+
+		self.assertEqual([item["socio_id"] for item in suggestions], [self.minor_socio.pk])
+
+	def test_unknown_payer_has_no_suggestions(self):
+		from whatsapp.matching import suggest_socios
+
+		self.assertEqual(suggest_socios("", "BSUID", self.receipt()), [])
