@@ -137,7 +137,7 @@ class Persona(models.Model):
     genero_otro = models.CharField(max_length=100, blank=True, null=True)
     domicilio = models.ForeignKey(Domicilio, on_delete=models.SET_NULL, blank=True, null=True, related_name="personas")
     foto = models.ImageField(upload_to="personas/fotos/", blank=True, null=True)
-    acepta_whatsapp = models.BooleanField(default=False)
+    acepta_whatsapp = models.BooleanField(default=False, db_default=False)
     fecha_aceptacion_whatsapp = models.DateTimeField(blank=True, null=True)
 
     class Meta:
