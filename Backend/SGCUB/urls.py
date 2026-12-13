@@ -36,6 +36,7 @@ urlpatterns = [
     path("api/comunicaciones/", include("comunicaciones.urls")),
     path("api/configuracion/", include("configuracion.urls")),
     path("api/inicio/", include("inicio.urls")),
+    path("api/whatsapp/", include("whatsapp.urls")),
      ]
 if settings.DEBUG:
     urlpatterns += [

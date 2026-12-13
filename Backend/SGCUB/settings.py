@@ -84,6 +84,7 @@ INSTALLED_APPS = [
     'configuracion',
     'inicio',
     'auditoria',
+    'whatsapp',
 ]
 Q_CLUSTER = {
     'name': 'django_q_cluster',
