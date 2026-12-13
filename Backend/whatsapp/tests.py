@@ -696,3 +696,101 @@ class WhatsAppQueueTest(TestCase):
         delivery.refresh_from_db()
         self.assertEqual(summary["enviados"], 0)
         self.assertEqual(delivery.estado, EstadoNotificacion.PROGRAMADA)
+
+
+class ReceiptParsingTest(TestCase):
+    def test_amounts_in_argentine_and_plain_formats(self):
+        from decimal import Decimal
+
+        from .receipt_readers.base import parse_amount
+
+        self.assertEqual(parse_amount("15000.50"), Decimal("15000.50"))
+        self.assertEqual(parse_amount("$ 15.000,50"), Decimal("15000.50"))
+        self.assertEqual(parse_amount("15,000.50"), Decimal("15000.50"))
+        self.assertEqual(parse_amount("1500,5"), Decimal("1500.50"))
+        self.assertIsNone(parse_amount("abc"))
+        self.assertIsNone(parse_amount("0"))
+
+    def test_json_is_normalized_and_invalid_answers_fail(self):
+        from datetime import date
+        from decimal import Decimal
+
+        from .receipt_readers import ReceiptReadError
+        from .receipt_readers.base import receipt_from_json
+
+        data = receipt_from_json(
+            '{"is_receipt": true, "amount": "1000", "operation_date": "2026-12-01", "operation_number": " 123 ",'
+            ' "payer_cuit": "20-30111222-3", "payer_name": null, "payer_bank": "Ualá", "destination_account": "club.alias",'
+            ' "confidence": 1.7}',
+            "fake",
+        )
+        self.assertEqual(
+            (data.amount, data.operation_date, data.operation_number, data.payer_cuit, data.payer_name, data.confidence),
+            (Decimal("1000.00"), date(2026, 12, 1), "123", "20301112223", "", Decimal("1.000")),
+        )
+        with self.assertRaises(ReceiptReadError):
+            receipt_from_json("not json", "fake")
+        with self.assertRaises(ReceiptReadError):
+            receipt_from_json({"amount": "1"}, "fake")
+
+
+class ReceiptReadersTest(TestCase):
+    ANSWER = (
+        '{"is_receipt": true, "amount": "2500.00", "operation_date": "2026-12-10", "operation_number": "A1",'
+        ' "payer_cuit": null, "payer_name": "Ana Paz", "payer_bank": "Brubank", "destination_account": null,'
+        ' "confidence": 0.9}'
+    )
+
+    def claude_reader(self, response):
+        from unittest.mock import patch
+
+        from .receipt_readers.claude import ClaudeReceiptReader
+
+        with patch("anthropic.Anthropic") as client_class:
+            client_class.return_value.beta.messages.create.return_value = response
+            reader = ClaudeReceiptReader(api_key="key")
+        return reader, client_class.return_value.beta.messages.create
+
+    def test_claude_reader_sends_pdf_as_document_with_structured_output(self):
+        from decimal import Decimal
+
+        response = MagicMock(stop_reason="end_turn", content=[MagicMock(type="text", text=self.ANSWER)])
+        reader, create = self.claude_reader(response)
+
+        data = reader.read(b"%PDF-1.4", "application/pdf")
+
+        kwargs = create.call_args.kwargs
+        self.assertEqual((data.amount, data.payer_name, data.provider), (Decimal("2500.00"), "Ana Paz", "anthropic"))
+        self.assertEqual(kwargs["model"], "claude-opus-5-5")
+        self.assertEqual(kwargs["messages"][0]["content"][0]["type"], "document")
+        self.assertEqual(kwargs["output_config"]["format"]["type"], "json_schema")
+        self.assertEqual(kwargs["fallbacks"], "default")
+
+    def test_claude_refusal_is_a_read_error(self):
+        from .receipt_readers import ReceiptReadError
+
+        reader, _ = self.claude_reader(MagicMock(stop_reason="refusal", content=[]))
+        with self.assertRaises(ReceiptReadError):
+            reader.read(b"img", "image/png")
+
+    def test_gemini_reader_parses_the_candidate_text(self):
+        from .receipt_readers.gemini import GeminiReceiptReader
+
+        session = MagicMock()
+        session.post.return_value = MagicMock(
+            status_code=200, json=lambda: {"candidates": [{"content": {"parts": [{"text": self.ANSWER}]}}]}
+        )
+        data = GeminiReceiptReader(api_key="key", model="gemini-model", session=session).read(b"img", "image/jpeg")
+
+        self.assertEqual((data.operation_number, data.provider), ("A1", "gemini"))
+        self.assertIn("gemini-model:generateContent", session.post.call_args.args[0])
+
+    def test_factory_follows_the_settings(self):
+        from .receipt_readers import ReceiptReadError, get_receipt_reader
+        from .receipt_readers.fake import FakeReceiptReader
+
+        with override_settings(RECEIPT_READER_PROVIDER="fake"):
+            self.assertIsInstance(get_receipt_reader(), FakeReceiptReader)
+        with override_settings(RECEIPT_READER_PROVIDER="otro"):
+            with self.assertRaises(ReceiptReadError):
+                get_receipt_reader()
