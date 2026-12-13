@@ -35,6 +35,22 @@ FIELD_SECTIONS = {
     "email_firma": (Seccion.COMUNICACIONES, "Firma de los emails"),
     "email_limite_diario": (Seccion.COMUNICACIONES, "Límite de mails en 24 horas"),
     "email_reserva_critica": (Seccion.COMUNICACIONES, "Mails reservados para comprobantes"),
+    "canal_comprobante_pago": (Seccion.COMUNICACIONES, "Canal de los comprobantes de pago"),
+    "canal_recordatorio_vencimiento": (Seccion.COMUNICACIONES, "Canal del recordatorio de vencimiento"),
+    "notificar_documentacion_por_vencer": (Seccion.COMUNICACIONES, "Avisar la documentación por vencer"),
+    "dias_notificar_documentacion": (Seccion.COMUNICACIONES, "Días de anticipación del aviso de documentación"),
+    "canal_documentacion_por_vencer": (Seccion.COMUNICACIONES, "Canal del aviso de documentación"),
+    "whatsapp_habilitado": (Seccion.COMUNICACIONES, "Servicio de WhatsApp habilitado"),
+    "mostrar_whatsapp_en_notificar": (Seccion.COMUNICACIONES, "Mostrar WhatsApp al notificar desde las tablas"),
+    "whatsapp_limite_diario": (Seccion.COMUNICACIONES, "Límite de WhatsApp en 24 horas"),
+    "whatsapp_reserva_critica": (Seccion.COMUNICACIONES, "WhatsApp reservados para comprobantes"),
+    "procesar_comprobantes_whatsapp": (Seccion.COMUNICACIONES, "Procesar comprobantes recibidos por WhatsApp"),
+    "notificar_rechazo_comprobante": (Seccion.COMUNICACIONES, "Avisar el rechazo de un comprobante"),
+    "mensaje_respuesta_comprobante": (Seccion.COMUNICACIONES, "Respuesta al recibir un comprobante"),
+    "mensaje_respuesta_no_comprobante": (Seccion.COMUNICACIONES, "Respuesta a mensajes que no son comprobantes"),
+    "club_cbu": (Seccion.CLUB, "CBU del club"),
+    "club_alias": (Seccion.CLUB, "Alias del club"),
+    "dias_retencion_comprobantes": (Seccion.COMUNICACIONES, "Días de retención de los comprobantes"),
     "ruta_backup": (Seccion.BACKUP, "Carpeta de backup"),
 }
 
@@ -49,6 +65,11 @@ def display_value(value):
     if isinstance(value, Decimal):
         return f"{value:.2f}"
     return str(value)
+
+
+def choice_label(field, value):
+    choices = dict(ConfiguracionGeneral._meta.get_field(field).choices or [])
+    return choices.get(value, value)
 
 
 def change_description(field, before, after):
@@ -189,7 +210,7 @@ def update_general_configuration(values, user=None, responsable="", remove_logo=
 
     def record(field, before, after):
         section, label = FIELD_SECTIONS[field]
-        record_change(section, label, before, after, user, responsable)
+        record_change(section, label, choice_label(field, before), choice_label(field, after), user, responsable)
 
     for field, value in values.items():
         if getattr(configuration, field) != value:

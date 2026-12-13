@@ -9,6 +9,8 @@ from .services import change_fields, merged_address
 
 MAX_LOGO_SIZE = 2 * 1024 * 1024
 GMAIL_DAILY_LIMIT = 500
+WHATSAPP_DAILY_LIMIT = 100000
+ALIAS_CHARACTERS = set("abcdefghijklmnopqrstuvwxyz0123456789.-")
 REQUIRED_ADDRESS_FIELDS = {"calle": "domicilio_calle", "numero": "domicilio_numero", "localidad": "domicilio_localidad"}
 
 
@@ -34,6 +36,12 @@ class ConfiguracionGeneralSerializer(serializers.ModelSerializer):
             "dias_recordatorio_vencimiento": {"min_value": 1, "max_value": 30},
             "email_limite_diario": {"min_value": 1, "max_value": GMAIL_DAILY_LIMIT},
             "email_reserva_critica": {"min_value": 0, "max_value": GMAIL_DAILY_LIMIT},
+            "dias_notificar_documentacion": {"min_value": 1, "max_value": 365},
+            "whatsapp_limite_diario": {"min_value": 1, "max_value": WHATSAPP_DAILY_LIMIT},
+            "whatsapp_reserva_critica": {"min_value": 0, "max_value": WHATSAPP_DAILY_LIMIT},
+            "dias_retencion_comprobantes": {"min_value": 1, "max_value": 365},
+            "club_cbu": {"max_length": 40},
+            "club_alias": {"max_length": 40},
         }
 
     def validate_club_nombre(self, value):
@@ -56,6 +64,29 @@ class ConfiguracionGeneralSerializer(serializers.ModelSerializer):
         except BackupFolderError as error:
             raise serializers.ValidationError(str(error)) from None
 
+    def validate_club_cbu(self, value):
+        digits = "".join(character for character in value if character.isdigit())
+        if value.strip() and len(digits) != 22:
+            raise serializers.ValidationError("El CBU o CVU debe tener 22 dígitos.")
+        return digits
+
+    def validate_club_alias(self, value):
+        value = value.strip().lower()
+        if value and (not 6 <= len(value) <= 20 or not set(value) <= ALIAS_CHARACTERS):
+            raise serializers.ValidationError("El alias debe tener entre 6 y 20 caracteres: letras, números, punto o guion.")
+        return value
+
+    def validate_mensaje_respuesta_comprobante(self, value):
+        return self._required_message(value)
+
+    def validate_mensaje_respuesta_no_comprobante(self, value):
+        return self._required_message(value)
+
+    def _required_message(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("Ingresá el mensaje.")
+        return value.strip()
+
     def validate_club_logo(self, value):
         if value and value.size > MAX_LOGO_SIZE:
             raise serializers.ValidationError("El logo no puede pesar más de 2 MB.")
@@ -67,6 +98,12 @@ class ConfiguracionGeneralSerializer(serializers.ModelSerializer):
         if limit is not None and reserve is not None and reserve >= limit:
             raise serializers.ValidationError(
                 {"email_reserva_critica": ["La reserva para comprobantes tiene que ser menor que el límite de 24 horas."]}
+            )
+        whatsapp_limit = attrs.get("whatsapp_limite_diario", getattr(self.instance, "whatsapp_limite_diario", None))
+        whatsapp_reserve = attrs.get("whatsapp_reserva_critica", getattr(self.instance, "whatsapp_reserva_critica", None))
+        if whatsapp_limit is not None and whatsapp_reserve is not None and whatsapp_reserve >= whatsapp_limit:
+            raise serializers.ValidationError(
+                {"whatsapp_reserva_critica": ["La reserva para comprobantes tiene que ser menor que el límite de 24 horas."]}
             )
         address = attrs.get("club_domicilio")
         if address:
