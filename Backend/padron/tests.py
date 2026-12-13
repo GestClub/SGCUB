@@ -3140,3 +3140,43 @@ class PlanillasJugadorTests(APITestCase):
 
         res = self.client.get(reverse("liga-detail", args=[liga.pk]))
         self.assertTrue(res.data["tiene_documentacion"])
+
+
+class WhatsAppConsentTest(APITestCase):
+    def setUp(self):
+        self.client.force_authenticate(get_user_model().objects.create_user(username="secretaria"))
+        self.person = Persona.objects.create(nombre="Ana", apellido="Paz", dni="30111222", telefono="2215551234")
+
+    def test_accepting_sets_the_date_and_rejecting_clears_it(self):
+        self.person.acepta_whatsapp = True
+        self.person.save(update_fields=["acepta_whatsapp"])
+        self.person.refresh_from_db()
+        self.assertIsNotNone(self.person.fecha_aceptacion_whatsapp)
+        accepted_at = self.person.fecha_aceptacion_whatsapp
+
+        self.person.nombre = "Ana María"
+        self.person.save()
+        self.person.refresh_from_db()
+        self.assertEqual(self.person.fecha_aceptacion_whatsapp, accepted_at)
+
+        self.person.acepta_whatsapp = False
+        self.person.save(update_fields=["acepta_whatsapp"])
+        self.person.refresh_from_db()
+        self.assertIsNone(self.person.fecha_aceptacion_whatsapp)
+
+    def test_person_endpoint_updates_the_consent(self):
+        response = self.client.patch(reverse("persona-detail", args=[self.person.pk]), {"acepta_whatsapp": True}, format="json")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["acepta_whatsapp"])
+        self.assertIsNotNone(response.data["fecha_aceptacion_whatsapp"])
+
+    def test_member_endpoint_updates_the_consent(self):
+        member = Socio.objects.create(persona=self.person)
+
+        response = self.client.patch(reverse("socio-detail", args=[member.pk]), {"acepta_whatsapp": True}, format="json")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.person.refresh_from_db()
+        self.assertTrue(self.person.acepta_whatsapp)
+        self.assertIsNotNone(response.data["fecha_aceptacion_whatsapp"])

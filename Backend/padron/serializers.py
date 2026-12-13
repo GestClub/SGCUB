@@ -398,12 +398,14 @@ class PersonaSerializer(serializers.ModelSerializer):
     domicilio_localidad = serializers.PrimaryKeyRelatedField(source="domicilio.localidad", queryset=Localidad.objects.all(), required=False, allow_null=True)
     domicilio_localidad_nombre = serializers.CharField(source="domicilio.localidad.nombre", read_only=True)
     foto_url = serializers.SerializerMethodField()
+    acepta_whatsapp = serializers.BooleanField(required=False)
+    fecha_aceptacion_whatsapp = serializers.DateTimeField(read_only=True)
 
 
     class Meta:
         model = Persona
         fields = [
-            "persona_id", "nombre", "apellido", "dni", "telefono", "email",
+            "persona_id", "nombre", "apellido", "dni", "telefono", "acepta_whatsapp", "fecha_aceptacion_whatsapp", "email",
             "fecha_nacimiento", "edad", "genero", "genero_nombre", "genero_otro",
             "domicilio_calle", "domicilio_numero", "domicilio_piso",
             "domicilio_departamento", "domicilio_entre_calle_1",
@@ -529,6 +531,8 @@ class SocioSerializer(serializers.ModelSerializer):
     apellido = serializers.CharField(source="persona.apellido")
     dni = serializers.CharField(source="persona.dni", max_length=8, validators=[validate_dni])
     telefono = serializers.CharField(source="persona.telefono")
+    acepta_whatsapp = serializers.BooleanField(source="persona.acepta_whatsapp", required=False)
+    fecha_aceptacion_whatsapp = serializers.DateTimeField(source="persona.fecha_aceptacion_whatsapp", read_only=True)
     email = serializers.EmailField(source="persona.email", required=False, allow_null=True, allow_blank=True)
     fecha_nacimiento = serializers.DateField(source="persona.fecha_nacimiento", required=False, allow_null=True)
     edad = serializers.IntegerField(source="persona.edad", read_only=True)
@@ -561,7 +565,7 @@ class SocioSerializer(serializers.ModelSerializer):
     class Meta:
         model = Socio
         fields = [
-            "socio_id", "persona", "numero_socio", "nombre", "apellido", "dni", "telefono", "email",
+            "socio_id", "persona", "numero_socio", "nombre", "apellido", "dni", "telefono", "acepta_whatsapp", "fecha_aceptacion_whatsapp", "email",
             "fecha_nacimiento", "edad", "genero", "genero_nombre", "genero_otro",
             "domicilio_calle", "domicilio_numero", "domicilio_piso", "domicilio_departamento", "domicilio_entre_calle_1", "domicilio_entre_calle_2", "domicilio_barrio", "domicilio_barrio_nombre", "domicilio_localidad",
             "foto", "foto_url", 

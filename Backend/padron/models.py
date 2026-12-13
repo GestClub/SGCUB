@@ -137,9 +137,21 @@ class Persona(models.Model):
     genero_otro = models.CharField(max_length=100, blank=True, null=True)
     domicilio = models.ForeignKey(Domicilio, on_delete=models.SET_NULL, blank=True, null=True, related_name="personas")
     foto = models.ImageField(upload_to="personas/fotos/", blank=True, null=True)
+    acepta_whatsapp = models.BooleanField(default=False)
+    fecha_aceptacion_whatsapp = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         db_table = "persona"
+
+    def save(self, *args, **kwargs):
+        if self.acepta_whatsapp and not self.fecha_aceptacion_whatsapp:
+            self.fecha_aceptacion_whatsapp = django.utils.timezone.now()
+        elif not self.acepta_whatsapp:
+            self.fecha_aceptacion_whatsapp = None
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "acepta_whatsapp" in update_fields:
+            kwargs["update_fields"] = set(update_fields) | {"fecha_aceptacion_whatsapp"}
+        super().save(*args, **kwargs)
 
     @property
     def edad(self):
