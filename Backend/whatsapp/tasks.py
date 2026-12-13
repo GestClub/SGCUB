@@ -13,3 +13,34 @@ def sync_templates():
     result = sync_templates_service(client)
     logger.info("WhatsApp: plantillas sincronizadas %s", result)
     return result
+
+
+def dispatch_whatsapp_queue():
+    from .queue import dispatch_batch
+
+    return dispatch_batch()
+
+
+def send_payment_receipt(comprobante_id):
+    from comunicaciones.models import PrioridadEnvio, TipoNotificacion
+    from finanzas.models import Comprobante
+
+    from .queue import enqueue_whatsapp_notification
+
+    receipt = (
+        Comprobante.objects.select_related("pago__movimiento__cuenta_corriente__socio__persona")
+        .filter(pk=comprobante_id)
+        .first()
+    )
+    if receipt is None:
+        logger.error("WhatsApp: comprobante %s no encontrado", comprobante_id)
+        return None
+    socio = receipt.pago.movimiento.cuenta_corriente.socio
+    return enqueue_whatsapp_notification(
+        titulo=f"Comprobante de pago N° {receipt.numero:08d}",
+        contenido="Recibo de pago enviado por WhatsApp.",
+        tipo=TipoNotificacion.COMPROBANTE_PAGO,
+        socios=[socio],
+        prioridad=PrioridadEnvio.CRITICA,
+        comprobante=receipt,
+    )

@@ -1,3 +1,4 @@
+import logging
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -51,6 +52,8 @@ from .models import (
     TipoMovimientoChoices,
 )
 from .pdf_utils import format_amount, format_receipt_number
+
+logger = logging.getLogger(__name__)
 
 
 class CuotaDuplicadaError(Exception):
@@ -1374,16 +1377,30 @@ def register_payment(
             user,
             account=account,
         )
+    notify_payment_receipt(receipt)
+    return payment, receipt
+
+
+RECEIPT_TASKS = {
+    "MAIL": "finanzas.tasks.enviar_comprobante_pago_email",
+    "WHATSAPP": "whatsapp.tasks.send_payment_receipt",
+}
+
+
+def notify_payment_receipt(receipt):
     try:
         from configuracion.models import ConfiguracionGeneral
-        if ConfiguracionGeneral.load().notificar_comprobante_pago:
-            from django_q.tasks import async_task
-            transaction.on_commit(
-                lambda: async_task("finanzas.tasks.enviar_comprobante_pago_email", receipt.pk)
-            )
+        from django_q.tasks import async_task
+        from whatsapp.queue import notification_channels
+
+        configuration = ConfiguracionGeneral.load()
+        if not configuration.notificar_comprobante_pago:
+            return
+        for channel in sorted(notification_channels(configuration.canal_comprobante_pago, configuration)):
+            task = RECEIPT_TASKS[channel]
+            transaction.on_commit(lambda task=task: async_task(task, receipt.pk))
     except Exception:
-        pass
-    return payment, receipt
+        logger.exception("No se pudo programar el envío del comprobante %s", receipt.pk)
 
 
 @transaction.atomic
@@ -1401,15 +1418,7 @@ def register_income(socio_id, concept, payment_methods, total, user=None):
         entity=payment_entity(payment, receipt_code(receipt), income=True),
         detail={"pago_id": payment.pk, "medios": payment_methods_detail(payment_methods)},
     )
-    try:
-        from configuracion.models import ConfiguracionGeneral
-        if ConfiguracionGeneral.load().notificar_comprobante_pago:
-            from django_q.tasks import async_task
-            transaction.on_commit(
-                lambda: async_task("finanzas.tasks.enviar_comprobante_pago_email", receipt.pk)
-            )
-    except Exception:
-        pass
+    notify_payment_receipt(receipt)
     return payment, receipt
 
 

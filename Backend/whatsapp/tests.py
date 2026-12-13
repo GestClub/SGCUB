@@ -457,3 +457,242 @@ class HealthProblemsTest(TestCase):
             [{"entidad": "WABA", "codigo": 141006, "descripcion": "payment", "solucion": "add"}],
         )
         self.assertEqual(health_problems(None), [])
+
+
+WHATSAPP_READY = {
+    "WHATSAPP_ENABLED": True,
+    "WHATSAPP_ACCESS_TOKEN": "token",
+    "WHATSAPP_PHONE_NUMBER_ID": "PN",
+    "WHATSAPP_WABA_ID": "WABA",
+}
+
+
+def adult_member(phone="2215551234", accepts=True, dni="30111222"):
+    from datetime import date
+
+    from padron.models import Socio
+
+    person = Persona.objects.create(
+        nombre="Ana", apellido="Paz", dni=dni, telefono=phone, acepta_whatsapp=accepts, fecha_nacimiento=date(1990, 1, 1)
+    )
+    return Socio.objects.create(persona=person)
+
+
+def enable_whatsapp(**values):
+    from configuracion.models import ConfiguracionGeneral
+
+    configuration = ConfiguracionGeneral.load()
+    configuration.whatsapp_habilitado = True
+    for field, value in values.items():
+        setattr(configuration, field, value)
+    configuration.save()
+    return configuration
+
+
+@override_settings(**WHATSAPP_READY)
+class NotificationChannelsTest(TestCase):
+    def test_channels_depend_on_the_setting_and_the_integration(self):
+        from .queue import notification_channels
+
+        self.assertEqual(notification_channels("MAIL"), {"MAIL"})
+        self.assertEqual(notification_channels("WHATSAPP"), {"MAIL"})
+        enable_whatsapp()
+        self.assertEqual(notification_channels("WHATSAPP"), {"WHATSAPP"})
+        self.assertEqual(notification_channels("AMBOS"), {"MAIL", "WHATSAPP"})
+
+    def test_payment_receipt_is_dispatched_by_channel(self):
+        from unittest.mock import patch
+
+        from finanzas.services import notify_payment_receipt
+
+        receipt = MagicMock(pk=7)
+        enable_whatsapp(notificar_comprobante_pago=True, canal_comprobante_pago="AMBOS")
+        with patch("django_q.tasks.async_task") as async_task:
+            with self.captureOnCommitCallbacks(execute=True):
+                notify_payment_receipt(receipt)
+        tasks = sorted(call.args[0] for call in async_task.call_args_list)
+        self.assertEqual(tasks, ["finanzas.tasks.enviar_comprobante_pago_email", "whatsapp.tasks.send_payment_receipt"])
+
+    def test_disabled_receipt_notification_sends_nothing(self):
+        from unittest.mock import patch
+
+        from finanzas.services import notify_payment_receipt
+
+        enable_whatsapp(notificar_comprobante_pago=False, canal_comprobante_pago="WHATSAPP")
+        with patch("django_q.tasks.async_task") as async_task:
+            with self.captureOnCommitCallbacks(execute=True):
+                notify_payment_receipt(MagicMock(pk=7))
+        async_task.assert_not_called()
+
+
+class WhatsAppContactTest(TestCase):
+    def test_adult_without_consent_or_phone_fails_with_reason(self):
+        from .contacts import NO_CONSENT, NO_PHONE, resolve_whatsapp_contact
+
+        self.assertEqual(resolve_whatsapp_contact(adult_member(accepts=False)).motivo, NO_CONSENT)
+        self.assertEqual(resolve_whatsapp_contact(adult_member(phone="", dni="30111223")).motivo, NO_PHONE)
+
+    def test_minor_goes_to_the_notification_sender_who_accepted(self):
+        from datetime import date
+
+        from padron.models import Categoria, Jugador, Socio, VinculoFamiliar
+
+        from .contacts import resolve_whatsapp_contact
+
+        minor = Persona.objects.create(nombre="Tomás", apellido="Paz", dni="50111222", fecha_nacimiento=date(2015, 1, 1))
+        player = Jugador.objects.create(
+            socio=Socio.objects.create(persona=minor),
+            categoria=Categoria.objects.create(nombre="Infantiles", anio_vigente=2026, genero="M"),
+        )
+        father = Persona.objects.create(nombre="Luis", apellido="Paz", dni="28111222", telefono="2215550001", acepta_whatsapp=True)
+        mother = Persona.objects.create(nombre="Laura", apellido="Paz", dni="28111333", telefono="2215550002", acepta_whatsapp=True)
+        stranger = Persona.objects.create(nombre="Eva", apellido="Paz", dni="28111444", telefono="2215550003")
+        VinculoFamiliar.objects.create(jugador=player, persona=father, relacion="Padre", responsable_legal=True)
+        VinculoFamiliar.objects.create(jugador=player, persona=stranger, relacion="Tía", remitente_notificaciones=True)
+        VinculoFamiliar.objects.create(jugador=player, persona=mother, relacion="Madre", responsable_legal=True)
+
+        contact = resolve_whatsapp_contact(player.socio)
+
+        self.assertEqual(contact.persona, father)
+        self.assertEqual(contact.phone, "5492215550001")
+        self.assertEqual(contact.nombre, "Luis")
+
+
+@override_settings(**WHATSAPP_READY)
+class WhatsAppQueueTest(TestCase):
+    def setUp(self):
+        from comunicaciones.models import TipoNotificacion
+
+        self.configuration = enable_whatsapp(whatsapp_limite_diario=10, whatsapp_reserva_critica=2)
+        self.member = adult_member()
+        self.template = PlantillaWhatsApp.objects.create(
+            nombre="recibo_pago",
+            idioma="es_AR",
+            categoria=CategoriaPlantilla.UTILITY,
+            estado=EstadoPlantilla.APPROVED,
+            uso=UsoPlantilla.RECIBO_PAGO,
+            componentes=[{"type": "HEADER", "format": "DOCUMENT"}, {"type": "BODY", "text": "Hola {{1}}"}],
+        )
+        self.tipo = TipoNotificacion.MANUAL
+        self.client_mock = MagicMock()
+        self.client_mock.upload_media.return_value = "MEDIA"
+        self.client_mock.send_template.return_value = "wamid.T"
+        self.client_mock.send_document.return_value = "wamid.D"
+
+    def enqueue(self, priority=None):
+        from comunicaciones.models import PrioridadEnvio
+
+        from .queue import enqueue_whatsapp_notification
+
+        with self.captureOnCommitCallbacks(execute=False):
+            notification = enqueue_whatsapp_notification(
+                "Recibo", "x", self.tipo, socios=[self.member], prioridad=priority or PrioridadEnvio.CRITICA
+            )
+        return notification.envios.get()
+
+    def dispatch(self):
+        from unittest.mock import patch
+
+        from .messages import OutgoingMessage
+        from .queue import dispatch_batch
+
+        message = OutgoingMessage(
+            usage=UsoPlantilla.RECIBO_PAGO,
+            params=["Ana", "1.000,00", "Ana Paz", "00000001"],
+            text="Hola Ana",
+            document=("recibo.pdf", b"%PDF", "application/pdf"),
+        )
+        with patch("whatsapp.queue.build_message", return_value=message):
+            return dispatch_batch(self.client_mock)
+
+    def test_member_without_consent_fails_when_queued(self):
+        self.member.persona.acepta_whatsapp = False
+        self.member.persona.save()
+
+        delivery = self.enqueue()
+
+        self.assertEqual(delivery.estado, EstadoNotificacion.FALLIDA)
+        self.assertIn("No aceptó", delivery.detalle_fallo)
+
+    def test_closed_window_sends_the_template_with_the_receipt(self):
+        delivery = self.enqueue()
+
+        summary = self.dispatch()
+
+        delivery.refresh_from_db()
+        self.assertEqual(summary["enviados"], 1)
+        self.assertEqual(delivery.estado, EstadoNotificacion.ENVIADA)
+        to, name, language, params, header = self.client_mock.send_template.call_args.args
+        self.assertEqual((to, name, language), ("5492215551234", "recibo_pago", "es_AR"))
+        self.assertEqual(params[0], "Ana")
+        self.assertEqual(header, {"media_id": "MEDIA", "filename": "recibo.pdf"})
+        record = MensajeWhatsApp.objects.get(wamid="wamid.T")
+        self.assertEqual((record.envio_notificacion, record.persona, record.plantilla), (delivery, self.member.persona, self.template))
+
+    def test_open_window_sends_a_free_service_message(self):
+        MensajeWhatsApp.objects.create(
+            wamid="wamid.IN", direccion=DireccionMensaje.ENTRANTE, telefono="5492215551234", estado=EstadoMensaje.RECIBIDO
+        )
+        delivery = self.enqueue()
+
+        self.dispatch()
+
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.estado, EstadoNotificacion.ENVIADA)
+        self.client_mock.send_template.assert_not_called()
+        self.client_mock.send_document.assert_called_once_with("5492215551234", "MEDIA", "recibo.pdf", "Hola Ana")
+        self.assertIsNone(MensajeWhatsApp.objects.get(wamid="wamid.D").plantilla)
+
+    def test_without_an_approved_template_it_fails_with_reason(self):
+        self.template.estado = EstadoPlantilla.PENDING
+        self.template.save()
+        delivery = self.enqueue()
+
+        self.dispatch()
+
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.estado, EstadoNotificacion.FALLIDA)
+        self.assertIn("plantilla aprobada", delivery.detalle_fallo)
+
+    def test_daily_limit_keeps_regular_messages_waiting_but_not_receipts(self):
+        from comunicaciones.models import PrioridadEnvio
+
+        for index in range(8):
+            MensajeWhatsApp.objects.create(
+                direccion=DireccionMensaje.SALIENTE,
+                telefono=f"54922100000{index:02d}",
+                plantilla=self.template,
+                estado=EstadoMensaje.ENTREGADO,
+            )
+        regular = self.enqueue(PrioridadEnvio.ALTA)
+        critical = self.enqueue(PrioridadEnvio.CRITICA)
+
+        summary = self.dispatch()
+
+        regular.refresh_from_db()
+        critical.refresh_from_db()
+        self.assertEqual(regular.estado, EstadoNotificacion.PROGRAMADA)
+        self.assertEqual(critical.estado, EstadoNotificacion.ENVIADA)
+        self.assertEqual((summary["enviados"], summary["en_espera"]), (1, 1))
+
+    def test_rate_limit_error_is_retried_later(self):
+        self.client_mock.send_template.side_effect = WhatsAppError("limit", code=130429, status=400)
+        delivery = self.enqueue()
+
+        self.dispatch()
+
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.estado, EstadoNotificacion.PROGRAMADA)
+        self.assertEqual(delivery.intentos, 1)
+        self.assertIsNotNone(delivery.proximo_intento)
+
+    def test_disabled_integration_does_not_send(self):
+        self.configuration.whatsapp_habilitado = False
+        self.configuration.save()
+        delivery = self.enqueue()
+
+        summary = self.dispatch()
+
+        delivery.refresh_from_db()
+        self.assertEqual(summary["enviados"], 0)
+        self.assertEqual(delivery.estado, EstadoNotificacion.PROGRAMADA)

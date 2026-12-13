@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+from django.db.models import Q
 from django.utils import timezone
 
 from .client import WhatsAppClient, WhatsAppError
@@ -10,8 +13,10 @@ from .models import (
     TipoMensaje,
     UsoPlantilla,
 )
-from .phones import clean_wa_id, find_persona_by_phone
+from .phones import clean_wa_id, find_persona_by_phone, phone_key
 from .webhook import apply_category
+
+SERVICE_WINDOW = timedelta(hours=24)
 
 DEFAULT_USES = {
     "recibo_pago": UsoPlantilla.RECIBO_PAGO,
@@ -70,6 +75,48 @@ def send_template_message(to, template, body_params=None, header_document=None, 
         ),
         template=template,
         **kwargs,
+    )
+
+
+def send_document_message(to, document, caption="", client=None, **kwargs):
+    client = client or WhatsAppClient()
+    filename, file_bytes, mime_type = document
+    content = {"filename": filename, "caption": caption}
+
+    def send():
+        media_id = client.upload_media(file_bytes, mime_type, filename)
+        return client.send_document(clean_wa_id(to), media_id, filename, caption)
+
+    return _send_and_record(to, TipoMensaje.DOCUMENT, content, send, **kwargs)
+
+
+def is_service_window_open(phone="", bsuid="", now=None):
+    now = now or timezone.now()
+    key = phone_key(phone)
+    query = Q()
+    if key:
+        query |= Q(telefono__endswith=key)
+    if bsuid:
+        query |= Q(bsuid=bsuid)
+    if not query:
+        return False
+    return MensajeWhatsApp.objects.filter(
+        query, direccion=DireccionMensaje.ENTRANTE, creado_en__gte=now - SERVICE_WINDOW
+    ).exists()
+
+
+def approved_template(usage):
+    return (
+        PlantillaWhatsApp.objects.filter(uso=usage, estado=EstadoPlantilla.APPROVED)
+        .order_by("-sincronizada_en", "pk")
+        .first()
+    )
+
+
+def has_document_header(template):
+    return any(
+        str(component.get("type", "")).upper() == "HEADER" and str(component.get("format", "")).upper() == "DOCUMENT"
+        for component in template.componentes or []
     )
 
 

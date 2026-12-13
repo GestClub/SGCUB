@@ -103,6 +103,7 @@ class EnvioNotificacion(models.Model):
         null=True,
         blank=True,
     )
+    datos_whatsapp = models.JSONField(default=dict, blank=True)
     #fecha_lectura = models.DateTimeField(blank=True, null=True) NO SE SABE SI SE USARA
     #fecha_recibido = models.DateTimeField(blank=True, null=True)
 
