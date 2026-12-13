@@ -170,6 +170,11 @@ def process_receipt(message, configuration, client, reader):
         return receipt
     save_file(receipt, file_bytes, mime_type, media)
     receipt.save(update_fields=["archivo", "actualizado_en"])
+    return read_receipt(receipt, file_bytes, mime_type, configuration, client, reader)
+
+
+def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader):
+    message = receipt.mensaje
     try:
         data = reader.read(file_bytes, mime_type)
     except ReceiptReadError as exc:
@@ -235,3 +240,54 @@ def process_inbound_message(message_id, client=None, reader=None):
     if is_receipt_file(message):
         return process_receipt(message, configuration, client, reader or get_receipt_reader())
     return answer_other_message(message, configuration, client)
+
+
+RETRY_AFTER = timedelta(minutes=15)
+RETRY_WINDOW = timedelta(days=7)
+
+
+def retry_unread_receipts(client=None, reader=None, now=None):
+    from .queue import whatsapp_available
+
+    now = now or timezone.now()
+    configuration = ConfiguracionGeneral.load()
+    if not configuration.procesar_comprobantes_whatsapp or not whatsapp_available(configuration):
+        return 0
+    receipts = ComprobanteTransferencia.objects.filter(
+        estado__in=[EstadoComprobanteTransferencia.RECIBIDO, EstadoComprobanteTransferencia.PROCESANDO],
+        actualizado_en__lte=now - RETRY_AFTER,
+        creado_en__gte=now - RETRY_WINDOW,
+        archivo_eliminado_en__isnull=True,
+    ).exclude(archivo="").select_related("mensaje__persona")
+    client = client or WhatsAppClient()
+    reader = reader or get_receipt_reader()
+    retried = 0
+    for receipt in receipts:
+        with receipt.archivo.open("rb") as stored:
+            file_bytes = stored.read()
+        read_receipt(receipt, file_bytes, receipt.tipo_mime, configuration, client, reader)
+        retried += 1
+    return retried
+
+
+RESOLVED_STATES = [
+    EstadoComprobanteTransferencia.APROBADO,
+    EstadoComprobanteTransferencia.RECHAZADO,
+    EstadoComprobanteTransferencia.DUPLICADO,
+    EstadoComprobanteTransferencia.ILEGIBLE,
+]
+
+
+def purge_old_receipt_files(now=None):
+    now = now or timezone.now()
+    days = ConfiguracionGeneral.load().dias_retencion_comprobantes
+    limit = now - timedelta(days=days)
+    receipts = ComprobanteTransferencia.objects.filter(
+        estado__in=RESOLVED_STATES, archivo_eliminado_en__isnull=True, actualizado_en__lte=limit
+    ).exclude(archivo="")
+    purged = 0
+    for receipt in receipts:
+        receipt.archivo.delete(save=False)
+        ComprobanteTransferencia.objects.filter(pk=receipt.pk).update(archivo="", archivo_eliminado_en=now)
+        purged += 1
+    return purged

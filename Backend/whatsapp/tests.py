@@ -938,3 +938,45 @@ class InboundReceiptTest(TestCase):
         self.assertEqual(response.status_code, 200)
         message = MensajeWhatsApp.objects.get(wamid="wamid.hook")
         async_task.assert_called_once_with("whatsapp.tasks.process_inbound_message", message.pk)
+
+    def test_unread_receipts_are_read_again_from_the_stored_file(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from .inbound import retry_unread_receipts
+        from .models import ComprobanteTransferencia, EstadoComprobanteTransferencia
+        from .receipt_readers import ReceiptReadError
+
+        failing = MagicMock()
+        failing.read.side_effect = ReceiptReadError("Sin conexión")
+        receipt = self.process(self.inbound(), failing)
+        ComprobanteTransferencia.objects.filter(pk=receipt.pk).update(actualizado_en=timezone.now() - timedelta(hours=1))
+
+        self.assertEqual(retry_unread_receipts(client=self.client_api, reader=self.reader()), 1)
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
+
+    def test_files_of_resolved_receipts_are_deleted_after_the_retention_days(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from .inbound import purge_old_receipt_files
+        from .models import ComprobanteTransferencia, EstadoComprobanteTransferencia
+
+        pending = self.process(self.inbound())
+        self.client_api.download_media.return_value = (b"other", "image/jpeg")
+        rejected = self.process(self.inbound(), self.reader(operation_number="OP2"))
+        ComprobanteTransferencia.objects.filter(pk=rejected.pk).update(estado=EstadoComprobanteTransferencia.RECHAZADO)
+        ComprobanteTransferencia.objects.update(actualizado_en=timezone.now() - timedelta(days=31))
+        path = rejected.archivo.path
+
+        self.assertEqual(purge_old_receipt_files(), 1)
+        rejected.refresh_from_db()
+        pending.refresh_from_db()
+        self.assertEqual(rejected.archivo.name, "")
+        self.assertIsNotNone(rejected.archivo_eliminado_en)
+        self.assertTrue(pending.archivo.name)
+        import os
+        self.assertFalse(os.path.exists(path))

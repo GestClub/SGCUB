@@ -58,3 +58,15 @@ def notify_receipt_rejection(comprobante_id):
 
     result = notify(comprobante_id)
     return getattr(result, "pk", None)
+
+
+def retry_unread_receipts():
+    from .inbound import retry_unread_receipts as retry
+
+    return retry()
+
+
+def purge_old_receipt_files():
+    from .inbound import purge_old_receipt_files as purge
+
+    return purge()
