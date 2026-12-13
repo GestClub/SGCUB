@@ -11,7 +11,7 @@ export const DEFAULT_NON_RECEIPT_REPLY = 'Este número es exclusivo para recibir
 const REPLY_MESSAGES = {
   mensaje_respuesta_comprobante: {
     title: 'Respuesta al recibir un comprobante',
-    description: 'Se envía apenas llega un comprobante legible. Es un mensaje de servicio: no usa plantilla y entra en el cupo gratuito.',
+    description: 'Se envía apenas llega un comprobante. Si el monto todavía no se cargó, {monto} se quita del mensaje. Es un mensaje de servicio: no usa plantilla y entra en el cupo gratuito.',
     defaultValue: DEFAULT_RECEIPT_REPLY,
     variables: ['{nombre}', '{monto}', '{club}'],
   },
@@ -130,7 +130,7 @@ export default function WhatsAppSettings({ form, errors, setField, whatsapp }) {
         <ToggleRow
           field="procesar_comprobantes_whatsapp"
           label="Procesar comprobantes recibidos por WhatsApp"
-          description="Lee los comprobantes de transferencia que llegan al número del club y los deja pendientes de aprobación."
+          description="Guarda los comprobantes de transferencia que llegan al número del club y los deja pendientes de aprobación en Finanzas."
           form={form}
           setField={setField}
           disabled={!enabled}
