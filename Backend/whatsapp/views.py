@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from .client import WhatsAppError
 from .models import CategoriaPlantilla, PlantillaWhatsApp, UsoPlantilla
 from .notices import NoticeError, notices_enabled, prepare_notice, send_notice
-from .serializers import PlantillaWhatsAppSerializer
+from .serializers import EnvioWhatsAppSerializer, PlantillaWhatsAppSerializer
 from .services import approved_template, integration_status, sync_templates
 from .webhook import handle_payload, verify_signature
 
@@ -152,3 +152,24 @@ def notice_send(request):
     except NoticeError as exc:
         return Response({"detail": str(exc)}, status=400)
     return Response({"id": notificacion.pk, "enviados": len(recipients), "excluidos": len(excluded)}, status=201)
+
+
+DELIVERY_HISTORY_LIMIT = 500
+
+
+@extend_schema(tags=["WhatsApp"], summary="Historial de envíos por WhatsApp")
+@api_view(["GET"])
+def delivery_list(request):
+    from django.db.models import Prefetch
+
+    from comunicaciones.models import CanalNotificacion, EnvioNotificacion
+
+    from .models import MensajeWhatsApp
+
+    deliveries = (
+        EnvioNotificacion.objects.filter(canal=CanalNotificacion.WHATSAPP)
+        .select_related("notificacion", "socio__persona")
+        .prefetch_related(Prefetch("mensajes_whatsapp", queryset=MensajeWhatsApp.objects.select_related("plantilla")))
+        .order_by("-notificacion__fecha_creacion", "-pk")[:DELIVERY_HISTORY_LIMIT]
+    )
+    return Response(EnvioWhatsAppSerializer(deliveries, many=True).data)

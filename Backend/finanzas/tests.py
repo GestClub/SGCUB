@@ -6520,3 +6520,22 @@ class WhatsAppNoticeTest(PagoTestBase):
 		config.mostrar_whatsapp_en_notificar = False
 		config.save()
 		self.assertFalse(self.client.get(reverse("whatsapp-avisos-disponible")).data["habilitado"])
+
+	def test_history_lists_whatsapp_deliveries_with_the_meta_status(self):
+		from unittest.mock import MagicMock
+		from whatsapp.models import EstadoMensaje, MensajeWhatsApp
+		from whatsapp.queue import dispatch_batch
+
+		self.approve("DEUDA", "aviso_deuda")
+		self.client.post(reverse("whatsapp-avisos"), {"uso": "DEUDA", "socios": [self.socio.pk]}, format="json")
+		client = MagicMock()
+		client.send_template.return_value = "wamid.H"
+		dispatch_batch(client)
+		MensajeWhatsApp.objects.filter(wamid="wamid.H").update(estado=EstadoMensaje.LEIDO, tipo_tarifa="regular")
+
+		row = self.client.get(reverse("whatsapp-envios")).data[0]
+
+		self.assertEqual(
+			(row["socio_nombre"], row["estado"], row["estado_mensaje"], row["plantilla"], row["tipo_tarifa"], row["telefono"]),
+			("Juan Paz", "ENVIADA", "LEIDO", "aviso_deuda", "regular", "5492215551234"),
+		)
