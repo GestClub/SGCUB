@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
-import NotifyEmailDialog from '../comunicaciones/NotifyEmailDialog'
+import NotifyChannelModal from '../comunicaciones/NotifyChannelModal'
 import { formatPeriod } from '../shared/periodFormat'
 import { formatCount, memberName } from './cuotaPeriod'
+
+const WHATSAPP_USAGES = ['RECORDATORIO_CUOTA', 'CUOTAS_VENCIDAS', 'DEUDA']
 
 const defaultMessage = (period) => [
   'Hola {nombre},',
@@ -25,14 +27,25 @@ function NotifyCuotasModal({ rows, period, onClose, onSent }) {
     ? []
     : [paidCount === 1 ? '1 cuota seleccionada ya está paga: no se notifica.' : `${formatCount(paidCount)} cuotas seleccionadas ya están pagas: no se notifican.`]
 
+  const cuotaIds = useMemo(() => unpaidRows.map((row) => row.cuota_id), [unpaidRows])
+
   return (
-    <NotifyEmailDialog
-      title="Notificar cuotas por email"
-      recipients={recipients}
-      notes={notes}
-      emptyText="No hay cuotas impagas para notificar."
-      defaultSubject={`Cuota de ${formatPeriod(period)}`}
-      defaultMessage={defaultMessage(period)}
+    <NotifyChannelModal
+      title="Notificar cuotas"
+      email={{
+        title: 'Notificar cuotas por email',
+        recipients,
+        notes,
+        emptyText: 'No hay cuotas impagas para notificar.',
+        defaultSubject: `Cuota de ${formatPeriod(period)}`,
+        defaultMessage: defaultMessage(period),
+      }}
+      whatsapp={{
+        title: 'Notificar cuotas por WhatsApp',
+        usages: WHATSAPP_USAGES,
+        cuotas: cuotaIds,
+        emptyText: 'No hay cuotas impagas para notificar.',
+      }}
       onClose={onClose}
       onSent={onSent}
     />
