@@ -1,18 +1,20 @@
 import json
 import logging
+from decimal import Decimal
 
 from django.conf import settings
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from .client import WhatsAppError
 from .models import CategoriaPlantilla, PlantillaWhatsApp, UsoPlantilla
 from .notices import NoticeError, notices_enabled, prepare_notice, send_notice
-from .serializers import EnvioWhatsAppSerializer, PlantillaWhatsAppSerializer
+from .serializers import ComprobanteTransferenciaSerializer, EnvioWhatsAppSerializer, PlantillaWhatsAppSerializer
 from .services import approved_template, integration_status, sync_templates
 from .webhook import handle_payload, verify_signature
 
@@ -184,3 +186,94 @@ def delivery_list(request):
         .order_by("-notificacion__fecha_creacion", "-pk")[:DELIVERY_HISTORY_LIMIT]
     )
     return Response(EnvioWhatsAppSerializer(deliveries, many=True).data)
+
+
+RECEIPT_LIST_LIMIT = 300
+
+
+def _receipts():
+    from .models import ComprobanteTransferencia
+
+    return ComprobanteTransferencia.objects.select_related("mensaje__persona", "resuelto_por")
+
+
+@extend_schema(tags=["WhatsApp"], summary="Comprobantes de transferencia recibidos por WhatsApp")
+@api_view(["GET"])
+def receipt_list(request):
+    receipts = _receipts()
+    state = request.query_params.get("estado")
+    if state:
+        receipts = receipts.filter(estado__in=state.split(","))
+    return Response(ComprobanteTransferenciaSerializer(receipts[:RECEIPT_LIST_LIMIT], many=True).data)
+
+
+@extend_schema(tags=["WhatsApp"], summary="Cantidad de comprobantes pendientes de aprobación")
+@api_view(["GET"])
+def pending_receipt_count(request):
+    from .approval import PENDING_STATES
+
+    return Response({"cantidad": _receipts().filter(estado__in=PENDING_STATES).count()})
+
+
+@extend_schema(tags=["WhatsApp"], summary="Detalle de un comprobante recibido por WhatsApp")
+@api_view(["GET"])
+def receipt_detail(request, pk):
+    return Response(ComprobanteTransferenciaSerializer(get_object_or_404(_receipts(), pk=pk)).data)
+
+
+@extend_schema(tags=["WhatsApp"], summary="Archivo de un comprobante recibido por WhatsApp")
+@api_view(["GET"])
+def receipt_file(request, pk):
+    from django.http import FileResponse, Http404
+
+    receipt = get_object_or_404(_receipts(), pk=pk)
+    if not receipt.archivo or receipt.archivo_eliminado_en:
+        raise Http404("El archivo ya no está disponible.")
+    return FileResponse(receipt.archivo.open("rb"), content_type=receipt.tipo_mime or "application/octet-stream")
+
+
+class ApproveReceiptSerializer(serializers.Serializer):
+    socio_id = serializers.IntegerField(min_value=1)
+    cuota_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False)
+    monto = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
+    medio_de_pago = serializers.CharField(max_length=40, required=False, allow_blank=True, default="")
+    observacion = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+    fecha_operacion = serializers.DateField(required=False, allow_null=True)
+    numero_operacion = serializers.CharField(max_length=100, required=False, allow_blank=True)
+
+
+@extend_schema(tags=["WhatsApp"], summary="Aprueba un comprobante y registra el pago", request=ApproveReceiptSerializer)
+@api_view(["POST"])
+def approve_receipt_view(request, pk):
+    from finanzas.models import CuentaCorriente
+    from finanzas.services import ComprobanteInvalidoError, PagoInvalidoError
+
+    from .approval import ApprovalError, approve_receipt
+
+    serializer = ApproveReceiptSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+    corrections = {field: data[field] for field in ("fecha_operacion", "numero_operacion") if field in data}
+    user = request.user if request.user.is_authenticated else None
+    try:
+        receipt, voucher = approve_receipt(
+            pk, data["socio_id"], data["cuota_ids"], data["monto"], data["medio_de_pago"], data["observacion"], user, corrections
+        )
+    except CuentaCorriente.DoesNotExist:
+        return Response({"detail": "El socio no tiene cuenta corriente."}, status=400)
+    except (ApprovalError, PagoInvalidoError, ComprobanteInvalidoError) as exc:
+        return Response({"detail": str(exc)}, status=400)
+    return Response(ComprobanteTransferenciaSerializer(_receipts().get(pk=receipt.pk)).data)
+
+
+@extend_schema(tags=["WhatsApp"], summary="Rechaza un comprobante recibido por WhatsApp")
+@api_view(["POST"])
+def reject_receipt_view(request, pk):
+    from .approval import ApprovalError, reject_receipt
+
+    user = request.user if request.user.is_authenticated else None
+    try:
+        receipt = reject_receipt(pk, request.data.get("motivo", ""), user)
+    except ApprovalError as exc:
+        return Response({"detail": str(exc)}, status=400)
+    return Response(ComprobanteTransferenciaSerializer(_receipts().get(pk=receipt.pk)).data)

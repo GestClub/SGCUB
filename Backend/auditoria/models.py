@@ -52,6 +52,8 @@ class AccionAuditoriaChoices(models.TextChoices):
     DOCENTE_ALTA = "DocenteAlta", "Alta de docente"
     DOCENTE_BAJA = "DocenteBaja", "Baja de docente"
     DOCENTE_REACTIVADO = "DocenteReactivado", "Docente reactivado"
+    COMPROBANTE_WHATSAPP_APROBADO = "ComprobanteWhatsAppAprobado", "Comprobante de WhatsApp aprobado"
+    COMPROBANTE_WHATSAPP_RECHAZADO = "ComprobanteWhatsAppRechazado", "Comprobante de WhatsApp rechazado"
 
 
 class EntidadAuditoriaChoices(models.TextChoices):
@@ -67,6 +69,7 @@ class EntidadAuditoriaChoices(models.TextChoices):
     SOCIO = "Socio", "Socio"
     JUGADOR = "Jugador", "Jugador"
     DOCENTE = "Docente", "Docente"
+    COMPROBANTE_WHATSAPP = "ComprobanteWhatsApp", "Comprobante recibido por WhatsApp"
 
 
 class EventoAuditoriaQuerySet(models.QuerySet):

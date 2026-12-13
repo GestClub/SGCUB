@@ -10,7 +10,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('finanzas', '0056_eliminar_registros_anteriores'),
+        ('finanzas', '0001_initial'),
         ('whatsapp', '0004_plantilla_documentacion_pendiente'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

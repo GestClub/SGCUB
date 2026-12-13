@@ -51,3 +51,10 @@ def process_inbound_message(mensaje_id):
 
     result = process(mensaje_id)
     return getattr(result, "pk", None)
+
+
+def notify_receipt_rejection(comprobante_id):
+    from .approval import notify_receipt_rejection as notify
+
+    result = notify(comprobante_id)
+    return getattr(result, "pk", None)

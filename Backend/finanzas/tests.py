@@ -6585,3 +6585,104 @@ class SuggestSociosTest(PagoTestBase):
 		from whatsapp.matching import suggest_socios
 
 		self.assertEqual(suggest_socios("", "BSUID", self.receipt()), [])
+
+
+@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="token", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="WABA")
+class WhatsAppReceiptApprovalTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from whatsapp.models import ComprobanteTransferencia, DireccionMensaje, EstadoComprobanteTransferencia, MensajeWhatsApp, TipoMensaje
+		message = MensajeWhatsApp.objects.create(
+			wamid="wamid.receipt", direccion=DireccionMensaje.ENTRANTE, telefono="5492215551234", tipo=TipoMensaje.IMAGE,
+			contenido={"type": "image", "profile_name": "Juan"},
+		)
+		self.receipt = ComprobanteTransferencia.objects.create(
+			mensaje=message, telefono="5492215551234", estado=EstadoComprobanteTransferencia.PENDIENTE_APROBACION,
+			monto=Decimal("1000.00"), numero_operacion="OP9",
+		)
+
+	def approve(self, **data):
+		payload = {"socio_id": self.socio.pk, "cuota_ids": [self.agosto.pk], "monto": "1000.00", **data}
+		return self.client.post(reverse("whatsapp-comprobante-aprobar", args=[self.receipt.pk]), payload, format="json")
+
+	def test_approval_registers_the_payment_and_audits_it(self):
+		from whatsapp.models import EstadoComprobanteTransferencia
+
+		response = self.approve(numero_operacion="OP10")
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.receipt.refresh_from_db()
+		self.agosto.refresh_from_db()
+		self.assertEqual(self.receipt.estado, EstadoComprobanteTransferencia.APROBADO)
+		self.assertEqual(self.receipt.numero_operacion, "OP10")
+		self.assertEqual(self.agosto.estado_cuota, EstadoCuotaChoices.PAGA)
+		self.assertEqual(response.data["recibo"]["numero"], Comprobante.objects.get(pago=self.receipt.pago).numero)
+		self.assertTrue(ItemPago.objects.filter(pago=self.receipt.pago, medio_de_pago="Transferencia").exists())
+		self.assertTrue(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_APROBADO, entidad_id=self.receipt.pk).exists())
+
+	def test_a_receipt_cannot_be_approved_twice(self):
+		self.assertEqual(self.approve().status_code, 200)
+		second = self.approve(cuota_ids=[self.septiembre.pk])
+
+		self.assertEqual(second.status_code, 400)
+		self.assertIn("ya fue aprobado", second.data["detail"])
+		self.assertEqual(Pago.objects.count(), 1)
+
+	def test_invalid_payments_leave_the_receipt_pending(self):
+		from whatsapp.models import EstadoComprobanteTransferencia
+
+		response = self.approve(monto="5000.00")
+
+		self.assertEqual(response.status_code, 400)
+		self.receipt.refresh_from_db()
+		self.assertEqual(self.receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
+
+	def test_rejection_requires_a_reason_and_notifies_when_configured(self):
+		from unittest.mock import MagicMock, patch
+		from configuracion.models import ConfiguracionGeneral
+		from whatsapp.approval import notify_receipt_rejection
+		from whatsapp.models import EstadoComprobanteTransferencia
+
+		url = reverse("whatsapp-comprobante-rechazar", args=[self.receipt.pk])
+		self.assertEqual(self.client.post(url, {"motivo": " "}, format="json").status_code, 400)
+		config = ConfiguracionGeneral.load()
+		config.notificar_rechazo_comprobante = True
+		config.save()
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				response = self.client.post(url, {"motivo": "El monto no coincide"}, format="json")
+
+		self.assertEqual(response.data["estado"], EstadoComprobanteTransferencia.RECHAZADO)
+		async_task.assert_called_once_with("whatsapp.tasks.notify_receipt_rejection", self.receipt.pk)
+		client = MagicMock()
+		client.send_text.return_value = "wamid.reject"
+		self.receipt.mensaje.creado_en = timezone.now()
+		self.receipt.mensaje.save()
+		notify_receipt_rejection(self.receipt.pk, client=client)
+		self.assertIn("Motivo: El monto no coincide", client.send_text.call_args.args[1])
+
+	def test_rejection_without_notification_sends_nothing(self):
+		from unittest.mock import patch
+
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				self.client.post(reverse("whatsapp-comprobante-rechazar", args=[self.receipt.pk]), {"motivo": "Ilegible"}, format="json")
+		async_task.assert_not_called()
+
+	def test_list_count_and_file(self):
+		from django.core.files.base import ContentFile
+		import shutil
+		import tempfile
+
+		media_root = tempfile.mkdtemp()
+		self.addCleanup(shutil.rmtree, media_root, ignore_errors=True)
+		with override_settings(MEDIA_ROOT=media_root):
+			self.receipt.archivo.save("c.jpg", ContentFile(b"jpeg"), save=True)
+			self.receipt.tipo_mime = "image/jpeg"
+			self.receipt.save()
+			file_response = self.client.get(reverse("whatsapp-comprobante-archivo", args=[self.receipt.pk]))
+			self.assertEqual((file_response.status_code, b"".join(file_response.streaming_content)), (200, b"jpeg"))
+
+		self.assertEqual(self.client.get(reverse("whatsapp-comprobantes-pendientes")).data["cantidad"], 1)
+		rows = self.client.get(reverse("whatsapp-comprobantes"), {"estado": "PENDIENTE_APROBACION"}).data
+		self.assertEqual((rows[0]["id"], rows[0]["nombre_perfil"], rows[0]["tiene_archivo"]), (self.receipt.pk, "Juan", True))

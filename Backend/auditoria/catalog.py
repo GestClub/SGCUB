@@ -13,6 +13,8 @@ ACTION_MODULES = {
         Accion.PAGO_REVERTIDO,
         Accion.INGRESO_REGISTRADO,
         Accion.INGRESO_ANULADO,
+        Accion.COMPROBANTE_WHATSAPP_APROBADO,
+        Accion.COMPROBANTE_WHATSAPP_RECHAZADO,
         Accion.NOTA_CREDITO_EMITIDA,
         Accion.DEVOLUCION_REGISTRADA,
         Accion.DEVOLUCION_CANCELADA,
@@ -58,6 +60,7 @@ ACTION_TONES = {
         [
             Accion.PAGO_REVERTIDO,
             Accion.INGRESO_ANULADO,
+            Accion.COMPROBANTE_WHATSAPP_RECHAZADO,
             Accion.DEVOLUCION_CANCELADA,
             Accion.BECA_CANCELADA,
             Accion.ITEM_ANULADO,

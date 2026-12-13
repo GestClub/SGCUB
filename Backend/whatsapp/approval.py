@@ -1,0 +1,142 @@
+import logging
+
+from django.db import transaction
+from django.utils import timezone
+
+from auditoria.models import AccionAuditoriaChoices, EntidadAuditoriaChoices, ModuloAuditoriaChoices
+from auditoria.services import AuditEntity, record_event
+from configuracion.models import ConfiguracionGeneral
+from finanzas.models import MedioPago
+from finanzas.services import register_payment
+
+from .models import ComprobanteTransferencia, EstadoComprobanteTransferencia, UsoPlantilla
+from .messages import plain_amount
+
+logger = logging.getLogger(__name__)
+
+PENDING_STATES = [
+    EstadoComprobanteTransferencia.PENDIENTE_APROBACION,
+    EstadoComprobanteTransferencia.ILEGIBLE,
+    EstadoComprobanteTransferencia.RECIBIDO,
+    EstadoComprobanteTransferencia.DUPLICADO,
+]
+TRANSFER_METHOD = "Transferencia"
+
+
+class ApprovalError(ValueError):
+    pass
+
+
+def default_payment_method():
+    methods = MedioPago.objects.filter(activo=True)
+    method = methods.filter(codigo=TRANSFER_METHOD).first() or methods.filter(nombre__icontains="transfer").first()
+    return method.codigo if method else ""
+
+
+def lock_pending(receipt_id):
+    receipt = ComprobanteTransferencia.objects.select_for_update().filter(pk=receipt_id).first()
+    if receipt is None:
+        raise ApprovalError("El comprobante no existe.")
+    if receipt.estado not in PENDING_STATES:
+        raise ApprovalError(f"Este comprobante ya fue {receipt.get_estado_display().lower()}.")
+    return receipt
+
+
+def audit_entity(receipt):
+    return AuditEntity(EntidadAuditoriaChoices.COMPROBANTE_WHATSAPP, receipt.pk, f"WhatsApp #{receipt.pk}")
+
+
+@transaction.atomic
+def approve_receipt(receipt_id, socio_id, cuota_ids, amount, payment_method="", note="", user=None, corrections=None):
+    receipt = lock_pending(receipt_id)
+    for field in ("fecha_operacion", "numero_operacion"):
+        if corrections and field in corrections:
+            setattr(receipt, field, corrections[field] or ("" if field == "numero_operacion" else None))
+    payment_method = payment_method or default_payment_method()
+    if not payment_method:
+        raise ApprovalError("No hay un medio de pago de transferencia habilitado.")
+    operation = f" (operación {receipt.numero_operacion})" if receipt.numero_operacion else ""
+    note = (note or f"Transferencia recibida por WhatsApp{operation}")[:200]
+    payment, voucher = register_payment(
+        socio_id, cuota_ids, [{"medio_de_pago": payment_method, "monto": amount}], amount, note, user
+    )
+    receipt.pago = payment
+    receipt.monto = amount
+    receipt.estado = EstadoComprobanteTransferencia.APROBADO
+    receipt.resuelto_por = user
+    receipt.resuelto_en = timezone.now()
+    receipt.save()
+    record_event(
+        ModuloAuditoriaChoices.FINANZAS,
+        AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_APROBADO,
+        f"Comprobante de WhatsApp aprobado como recibo N° {voucher.numero:08d}",
+        entity=audit_entity(receipt),
+        socio=payment.movimiento.cuenta_corriente.socio,
+        amount=amount,
+        detail={"pago_id": payment.pk, "comprobante_id": voucher.pk, "telefono": receipt.telefono},
+        user=user,
+    )
+    return receipt, voucher
+
+
+def reject_receipt(receipt_id, reason, user=None):
+    reason = (reason or "").strip()
+    if not reason:
+        raise ApprovalError("Ingresá el motivo del rechazo.")
+    with transaction.atomic():
+        receipt = lock_pending(receipt_id)
+        receipt.estado = EstadoComprobanteTransferencia.RECHAZADO
+        receipt.motivo_rechazo = reason[:300]
+        receipt.resuelto_por = user
+        receipt.resuelto_en = timezone.now()
+        receipt.save()
+        record_event(
+            ModuloAuditoriaChoices.FINANZAS,
+            AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_RECHAZADO,
+            "Comprobante de WhatsApp rechazado",
+            entity=audit_entity(receipt),
+            reason=reason,
+            amount=receipt.monto,
+            detail={"telefono": receipt.telefono},
+            user=user,
+        )
+        if ConfiguracionGeneral.load().notificar_rechazo_comprobante and receipt.telefono:
+            transaction.on_commit(lambda: queue_rejection_notice(receipt.pk))
+    return receipt
+
+
+def queue_rejection_notice(receipt_id):
+    from django_q.tasks import async_task
+
+    try:
+        async_task("whatsapp.tasks.notify_receipt_rejection", receipt_id)
+    except Exception:
+        logger.exception("WhatsApp: no se pudo encolar el aviso de rechazo del comprobante %s", receipt_id)
+
+
+def notify_receipt_rejection(receipt_id, client=None):
+    from .client import WhatsAppClient
+    from .inbound import reader_name
+    from .services import approved_template, is_service_window_open, send_template_message, send_text_message
+
+    receipt = ComprobanteTransferencia.objects.select_related("mensaje__persona").filter(pk=receipt_id).first()
+    if receipt is None or receipt.estado != EstadoComprobanteTransferencia.RECHAZADO or not receipt.telefono:
+        return None
+    client = client or WhatsAppClient()
+    reader = reader_name(receipt.mensaje) or "socio"
+    amount = plain_amount(receipt.monto) if receipt.monto is not None else "-"
+    sent_on = timezone.localtime(receipt.mensaje.creado_en).strftime("%d/%m/%Y")
+    reason = receipt.motivo_rechazo.replace("\n", " ")
+    if is_service_window_open(receipt.telefono, receipt.bsuid):
+        text = (
+            f"Hola {reader}, no pudimos validar el comprobante de transferencia por ${amount} enviado el {sent_on}. "
+            f"Motivo: {reason}. Comunicate con la secretaría del club."
+        )
+        return send_text_message(receipt.telefono, text, client=client, person=receipt.mensaje.persona)
+    template = approved_template(UsoPlantilla.COMPROBANTE_RECHAZADO)
+    if template is None:
+        logger.warning("WhatsApp: no hay plantilla aprobada para avisar el rechazo del comprobante %s", receipt.pk)
+        return None
+    return send_template_message(
+        receipt.telefono, template, [reader, amount, sent_on, reason], client=client, person=receipt.mensaje.persona
+    )

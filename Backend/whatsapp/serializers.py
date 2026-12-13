@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from comunicaciones.models import EnvioNotificacion
 
-from .models import MensajeWhatsApp, PlantillaWhatsApp
+from .models import ComprobanteTransferencia, MensajeWhatsApp, PlantillaWhatsApp
 
 
 class PlantillaWhatsAppSerializer(serializers.ModelSerializer):
@@ -95,3 +95,68 @@ class EnvioWhatsAppSerializer(serializers.ModelSerializer):
             "error_mensaje": message.error_detalle if message else "",
         })
         return data
+
+
+class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
+    estado_display = serializers.CharField(source="get_estado_display", read_only=True)
+    tiene_archivo = serializers.SerializerMethodField()
+    nombre_perfil = serializers.SerializerMethodField()
+    persona_nombre = serializers.SerializerMethodField()
+    resuelto_por_nombre = serializers.SerializerMethodField()
+    recibo = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ComprobanteTransferencia
+        fields = [
+            "id",
+            "creado_en",
+            "telefono",
+            "nombre_perfil",
+            "persona_nombre",
+            "tipo_mime",
+            "tiene_archivo",
+            "estado",
+            "estado_display",
+            "monto",
+            "fecha_operacion",
+            "numero_operacion",
+            "cuit_origen",
+            "nombre_origen",
+            "banco_origen",
+            "cuenta_destino",
+            "confianza",
+            "proveedor_lectura",
+            "socios_sugeridos",
+            "advertencias",
+            "duplicado_de",
+            "pago",
+            "recibo",
+            "resuelto_por_nombre",
+            "resuelto_en",
+            "motivo_rechazo",
+        ]
+        read_only_fields = fields
+
+    def get_tiene_archivo(self, receipt):
+        return bool(receipt.archivo) and receipt.archivo_eliminado_en is None
+
+    def get_nombre_perfil(self, receipt):
+        return str((receipt.mensaje.contenido or {}).get("profile_name") or "")
+
+    def get_persona_nombre(self, receipt):
+        persona = receipt.mensaje.persona
+        return f"{persona.nombre} {persona.apellido}".strip() if persona else ""
+
+    def get_resuelto_por_nombre(self, receipt):
+        user = receipt.resuelto_por
+        if not user:
+            return ""
+        return f"{user.first_name} {user.last_name}".strip() or user.username
+
+    def get_recibo(self, receipt):
+        from finanzas.models import Comprobante
+
+        if not receipt.pago_id:
+            return None
+        voucher = Comprobante.objects.filter(pago_id=receipt.pago_id).first()
+        return {"id": voucher.pk, "numero": voucher.numero} if voucher else None
