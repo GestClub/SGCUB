@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -121,3 +122,60 @@ class MensajeWhatsApp(models.Model):
 
     def __str__(self):
         return f"{self.get_direccion_display()} {self.telefono or self.bsuid} {self.get_estado_display()}"
+
+
+class EstadoComprobanteTransferencia(models.TextChoices):
+    RECIBIDO = "RECIBIDO", "Recibido"
+    PROCESANDO = "PROCESANDO", "Procesando"
+    PENDIENTE_APROBACION = "PENDIENTE_APROBACION", "Pendiente de aprobación"
+    ILEGIBLE = "ILEGIBLE", "Ilegible"
+    DUPLICADO = "DUPLICADO", "Duplicado"
+    APROBADO = "APROBADO", "Aprobado"
+    RECHAZADO = "RECHAZADO", "Rechazado"
+
+
+def receipt_upload_path(instance, filename):
+    return f"comprobantes_whatsapp/{timezone.localdate():%Y/%m}/{filename}"
+
+
+class ComprobanteTransferencia(models.Model):
+    mensaje = models.ForeignKey(MensajeWhatsApp, on_delete=models.PROTECT, related_name="comprobantes")
+    telefono = models.CharField(max_length=20, blank=True)
+    bsuid = models.CharField(max_length=128, blank=True, db_index=True)
+    archivo = models.FileField(upload_to=receipt_upload_path, max_length=255, blank=True)
+    hash_archivo = models.CharField(max_length=64, blank=True, db_index=True)
+    tipo_mime = models.CharField(max_length=100, blank=True)
+    estado = models.CharField(
+        max_length=25,
+        choices=EstadoComprobanteTransferencia.choices,
+        default=EstadoComprobanteTransferencia.RECIBIDO,
+    )
+    datos_extraidos = models.JSONField(default=dict, blank=True)
+    monto = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    fecha_operacion = models.DateField(null=True, blank=True)
+    numero_operacion = models.CharField(max_length=100, blank=True, db_index=True)
+    cuit_origen = models.CharField(max_length=20, blank=True)
+    nombre_origen = models.CharField(max_length=150, blank=True)
+    banco_origen = models.CharField(max_length=100, blank=True)
+    cuenta_destino = models.CharField(max_length=60, blank=True)
+    confianza = models.DecimalField(max_digits=4, decimal_places=3, null=True, blank=True)
+    proveedor_lectura = models.CharField(max_length=30, blank=True)
+    socios_sugeridos = models.JSONField(default=list, blank=True)
+    advertencias = models.JSONField(default=list, blank=True)
+    duplicado_de = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="duplicados")
+    pago = models.ForeignKey("finanzas.Pago", on_delete=models.SET_NULL, null=True, blank=True, related_name="comprobantes_whatsapp")
+    resuelto_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="comprobantes_whatsapp_resueltos"
+    )
+    resuelto_en = models.DateTimeField(null=True, blank=True)
+    motivo_rechazo = models.CharField(max_length=300, blank=True)
+    archivo_eliminado_en = models.DateTimeField(null=True, blank=True)
+    creado_en = models.DateTimeField(default=timezone.now)
+    actualizado_en = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-creado_en", "-pk"]
+        indexes = [models.Index(fields=["estado", "creado_en"], name="comprobante_wa_estado_fecha")]
+
+    def __str__(self):
+        return f"Comprobante WhatsApp #{self.pk} ({self.get_estado_display()})"
