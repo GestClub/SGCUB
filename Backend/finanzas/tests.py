@@ -6310,8 +6310,7 @@ class WhatsAppPaymentReceiptTest(PagoTestBase):
 		self.assertTrue(file_bytes.startswith(b"%PDF"))
 		self.assertEqual(mime_type, "application/pdf")
 		params = client.send_template.call_args.args[3]
-		self.assertEqual(params[1], "1.000,00")
-		self.assertEqual(params[3], f"{comprobante.numero:08d}")
+		self.assertEqual(params, ["Juan Paz", "1.000,00", f"{comprobante.numero:08d}"])
 
 
 @override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="token", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="WABA")
