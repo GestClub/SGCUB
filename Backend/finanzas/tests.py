@@ -6372,6 +6372,7 @@ class WhatsAppDueReminderTest(PagoTestBase):
 	def test_reminder_template_receives_due_date(self):
 		from unittest.mock import MagicMock
 		from finanzas.tasks import send_scheduled_due_reminders
+		from finanzas.receipts import render_period_label
 		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, PlantillaWhatsApp, UsoPlantilla
 		from whatsapp.queue import dispatch_batch
 
@@ -6387,7 +6388,7 @@ class WhatsAppDueReminderTest(PagoTestBase):
 		dispatch_batch(client)
 
 		params = client.send_template.call_args.args[3]
-		self.assertEqual(params[4], self.agosto.fecha_venc1.strftime("%d/%m/%Y"))
+		self.assertEqual(params, ["Juan Paz", render_period_label(str(self.agosto.periodo)), self.agosto.fecha_venc1.strftime("%d/%m/%Y")])
 
 	def test_second_run_does_not_duplicate_reminders(self):
 		from finanzas.tasks import send_scheduled_due_reminders
@@ -6410,6 +6411,7 @@ class WhatsAppNoticeTest(PagoTestBase):
 		self.socio.persona.save()
 		config = ConfiguracionGeneral.load()
 		config.whatsapp_habilitado = True
+		config.club_telefono = "221 555-0000"
 		config.save()
 		self.agosto.estado_cuota = EstadoCuotaChoices.VENCIDA_1
 		self.agosto.save(update_fields=["estado_cuota"])
@@ -6428,7 +6430,7 @@ class WhatsAppNoticeTest(PagoTestBase):
 
 		self.assertEqual(response.status_code, 200, response.data)
 		recipient = response.data["destinatarios"][0]
-		self.assertEqual(recipient["parametros"], ["Juan", "1", "Juan Paz", "1.000,00"])
+		self.assertEqual(recipient["parametros"], ["Juan Paz", "1", "1.000,00", "wa.me/5492215550000"])
 		self.assertTrue(response.data["habilitado"])
 		self.assertIsNone(response.data["plantilla"])
 
@@ -6445,6 +6447,17 @@ class WhatsAppNoticeTest(PagoTestBase):
 		response = self.preview(uso="DEUDA", socios=[self.socio.pk])
 		self.assertEqual(response.data["excluidos"][0]["motivo"], "No registra deuda vencida")
 
+	def test_notice_is_excluded_when_the_club_phone_is_missing(self):
+		from configuracion.models import ConfiguracionGeneral
+		from whatsapp.messages import MISSING_CLUB_PHONE
+		config = ConfiguracionGeneral.load()
+		config.club_telefono = ""
+		config.save()
+
+		response = self.preview(uso="DEUDA", socios=[self.socio.pk])
+
+		self.assertEqual(response.data["excluidos"][0]["motivo"], MISSING_CLUB_PHONE)
+
 	def test_due_reminder_uses_the_first_due_date_and_skips_overdue_cuotas(self):
 		today = timezone.localdate()
 		self.septiembre.fecha_venc1 = today + timedelta(days=5)
@@ -6453,7 +6466,7 @@ class WhatsAppNoticeTest(PagoTestBase):
 
 		response = self.preview(uso="RECORDATORIO_CUOTA", cuotas=[self.septiembre.pk, self.agosto.pk])
 
-		self.assertEqual(response.data["destinatarios"][0]["parametros"][4], self.septiembre.fecha_venc1.strftime("%d/%m/%Y"))
+		self.assertEqual(response.data["destinatarios"][0]["parametros"][2], self.septiembre.fecha_venc1.strftime("%d/%m/%Y"))
 		self.assertEqual(response.data["excluidos"][0]["motivo"], "La cuota ya venció")
 
 	def test_invalid_requests_are_rejected(self):
@@ -6484,7 +6497,7 @@ class WhatsAppNoticeTest(PagoTestBase):
 
 		delivery.refresh_from_db()
 		self.assertEqual(delivery.estado, EstadoNotificacion.ENVIADA)
-		self.assertEqual(client.send_template.call_args.args[3][1:3], ["Juan Paz", "1.000,00"])
+		self.assertEqual(client.send_template.call_args.args[3], ["Juan Paz", "1.000,00", "wa.me/5492215550000"])
 
 	def test_notice_is_cancelled_when_the_debt_was_paid_before_sending(self):
 		from unittest.mock import MagicMock
@@ -6659,7 +6672,7 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.receipt.mensaje.creado_en = timezone.now()
 		self.receipt.mensaje.save()
 		notify_receipt_rejection(self.receipt.pk, client=client)
-		self.assertIn("Motivo: El monto no coincide", client.send_text.call_args.args[1])
+		self.assertIn("*Motivo:* El monto no coincide", client.send_text.call_args.args[1])
 
 	def test_rejection_without_notification_sends_nothing(self):
 		from unittest.mock import patch

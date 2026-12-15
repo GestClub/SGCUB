@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 
 from django.utils import timezone
@@ -49,10 +50,59 @@ def receipt_message(delivery):
     )
 
 
-def reader_and_member(delivery):
-    data = delivery.datos_whatsapp or {}
-    persona = delivery.socio.persona
-    return data.get("nombre") or persona.nombre.strip(), full_name(persona)
+MISSING_CLUB_PHONE = "Falta cargar el teléfono del club en Configuración"
+DOCUMENT_CLOSING = "_Si ya entregaste la documentación, desestima este mensaje_"
+SETTLED_CLOSING = "_Si la situación ya fue normalizada, desestima este mensaje_"
+
+
+def member_name(delivery):
+    return full_name(delivery.socio.persona)
+
+
+def club_contact_link():
+    from comunicaciones.services import whatsapp_url
+    from configuracion.models import ConfiguracionGeneral
+
+    link = whatsapp_url(ConfiguracionGeneral.load().club_telefono).removeprefix("https://")
+    if not link:
+        raise NoticeUnavailable(MISSING_CLUB_PHONE)
+    return link
+
+
+def notice_intro(action):
+    return f"Hola! Te escribimos del *{club_display_name()}* para {action}"
+
+
+def document_text(action, member, detail, link):
+    return (
+        f"{notice_intro(action)} que *{member}* {detail}\n\n"
+        f"Podés presentarla en la secretaría del club o enviarla al siguiente número:\n{link}\n\n"
+        f"Saludos!\n\n{DOCUMENT_CLOSING}"
+    )
+
+
+def account_text(detail, link):
+    return (
+        f"{notice_intro('notificarte')} que {detail}\n\n"
+        "Ante cualquier duda podés acercarte a la secretaría del club o comunicarte al siguiente número:\n"
+        f"{link}\n\nSaludos!\n\n{SETTLED_CLOSING}"
+    )
+
+
+def days_left_label(days):
+    return "falta 1 día" if days == 1 else f"faltan {days} días"
+
+
+def document_detail(document, due_date, expired, today=None):
+    if expired:
+        return f"{document} (venció el {due_date})"
+    try:
+        days = (datetime.strptime(due_date, "%d/%m/%Y").date() - (today or timezone.localdate())).days
+    except ValueError:
+        return f"{document} (vence el {due_date})"
+    if days <= 0:
+        return f"{document} (vence hoy, {due_date})"
+    return f"{document} (vence el {due_date}, {days_left_label(days)})"
 
 
 def due_reminder_message(delivery):
@@ -60,46 +110,34 @@ def due_reminder_message(delivery):
     from finanzas.services import pending_amounts
 
     cuota = delivery.cuota
-    reader, member = reader_and_member(delivery)
+    member = member_name(delivery)
     period = render_period_label(str(cuota.periodo))
     pending = pending_amounts([cuota]).get(cuota.pk, 0)
     if pending <= 0:
         raise NoticeUnavailable("La cuota ya está paga")
-    amount = plain_amount(pending)
     due_date = (delivery.datos_whatsapp or {}).get("vencimiento")
     if not due_date:
         if timezone.localdate() > cuota.fecha_venc1:
             raise NoticeUnavailable("La cuota ya venció")
         due_date = cuota.fecha_venc1.strftime("%d/%m/%Y")
     text = (
-        f"Hola {reader}, te recordamos que la cuota {period} de {member} por ${amount} vence el {due_date}. "
-        f"Si ya la abonaste, desestimá este mensaje. {club_display_name()}."
+        f"{notice_intro('notificarte')} que la cuota de *{period}* de *{member}* vence el *{due_date}*\n\n"
+        "Podés presentarte en la secretaría del club o enviar el comprobante a este numero\n\n"
+        f"Saludos!\n\n{SETTLED_CLOSING}"
     )
-    return OutgoingMessage(
-        usage=UsoPlantilla.RECORDATORIO_CUOTA,
-        params=[reader, period, member, amount, due_date],
-        text=text,
-    )
+    return OutgoingMessage(usage=UsoPlantilla.RECORDATORIO_CUOTA, params=[member, period, due_date], text=text)
 
 
 def document_message(delivery):
     data = delivery.datos_whatsapp or {}
-    reader, member = reader_and_member(delivery)
-    document = data.get("documento", "")
-    due_date = data.get("vencimiento", "")
-    if data.get("vencido"):
-        text = (
-            f"Hola {reader}, el documento {document} de {member} se encuentra vencido desde el {due_date}. "
-            "Presentá la documentación actualizada en la secretaría del club."
-        )
-        usage = UsoPlantilla.DOCUMENTACION_VENCIDA
-    else:
-        text = (
-            f"Hola {reader}, el documento {document} de {member} vence el {due_date}. "
-            "Para mantener la habilitación, presentá la documentación actualizada en la secretaría del club."
-        )
-        usage = UsoPlantilla.DOCUMENTACION_POR_VENCER
-    return OutgoingMessage(usage=usage, params=[reader, document, member, due_date], text=text)
+    member = member_name(delivery)
+    expired = bool(data.get("vencido"))
+    detail = document_detail(data.get("documento", ""), data.get("vencimiento", ""), expired)
+    link = club_contact_link()
+    state = "vencida" if expired else "por vencer"
+    text = document_text("notificarte", member, f"tiene la siguiente documentación {state}:\n*{detail}*", link)
+    usage = UsoPlantilla.DOCUMENTACION_VENCIDA if expired else UsoPlantilla.DOCUMENTACION_POR_VENCER
+    return OutgoingMessage(usage=usage, params=[member, detail, link], text=text)
 
 
 def overdue_summary(socio):
@@ -114,27 +152,24 @@ def overdue_message(delivery):
     count, total = overdue_summary(delivery.socio)
     if not count:
         raise NoticeUnavailable("No tiene cuotas vencidas")
-    reader, member = reader_and_member(delivery)
+    member = member_name(delivery)
     amount = plain_amount(total)
-    text = (
-        f"Hola {reader}, registramos {count} cuota(s) vencida(s) de {member} por un total de ${amount}. "
-        "Ante cualquier duda comunicate con la secretaría del club."
+    link = club_contact_link()
+    text = account_text(
+        f"*{member}* registra *{count} cuota(s) vencida(s)* por un total de *${amount}*", link
     )
-    return OutgoingMessage(usage=UsoPlantilla.CUOTAS_VENCIDAS, params=[reader, str(count), member, amount], text=text)
+    return OutgoingMessage(usage=UsoPlantilla.CUOTAS_VENCIDAS, params=[member, str(count), amount, link], text=text)
 
 
 def debt_message(delivery):
     count, total = overdue_summary(delivery.socio)
     if total <= 0:
         raise NoticeUnavailable("No registra deuda vencida")
-    reader, member = reader_and_member(delivery)
+    member = member_name(delivery)
     amount = plain_amount(total)
-    today = timezone.localdate().strftime("%d/%m/%Y")
-    text = (
-        f"Hola {reader}, la cuenta de {member} registra un saldo pendiente de ${amount} al {today}. "
-        "Ante cualquier duda comunicate con la secretaría del club."
-    )
-    return OutgoingMessage(usage=UsoPlantilla.DEUDA, params=[reader, member, amount, today], text=text)
+    link = club_contact_link()
+    text = account_text(f"*{member}* registra un saldo pendiente de *${amount}*", link)
+    return OutgoingMessage(usage=UsoPlantilla.DEUDA, params=[member, amount, link], text=text)
 
 
 def pending_documents_message(delivery):
@@ -143,12 +178,12 @@ def pending_documents_message(delivery):
     detail = pending_documents_text(delivery.socio.persona)
     if not detail:
         raise NoticeUnavailable("No tiene documentación pendiente")
-    reader, member = reader_and_member(delivery)
-    text = (
-        f"Hola {reader}, te recordamos que {member} tiene documentación pendiente en el club: {detail}. "
-        "Podés presentarla en la secretaría del club."
+    member = member_name(delivery)
+    link = club_contact_link()
+    text = document_text(
+        "recordarte", member, f"tiene la siguiente documentación pendiente en el club:\n*{detail}*", link
     )
-    return OutgoingMessage(usage=UsoPlantilla.DOCUMENTACION_PENDIENTE, params=[reader, member, detail], text=text)
+    return OutgoingMessage(usage=UsoPlantilla.DOCUMENTACION_PENDIENTE, params=[member, detail, link], text=text)
 
 
 USAGE_BUILDERS = {

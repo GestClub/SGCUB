@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+from datetime import date
 from unittest.mock import MagicMock
 
 from django.contrib.auth import get_user_model
@@ -27,6 +28,7 @@ from .models import (
     TipoMensaje,
     UsoPlantilla,
 )
+from .messages import document_detail
 from .phones import find_persona_by_phone, outbound_wa_id, phone_key
 from .services import send_template_message, send_text_message, sync_templates
 
@@ -413,6 +415,20 @@ class SendServiceTest(TestCase):
         self.assertEqual(record.estado, EstadoMensaje.FALLIDO)
         self.assertEqual(record.error_codigo, "131026")
         self.assertEqual(record.plantilla, template)
+
+
+class DocumentDetailTest(TestCase):
+    def test_expired_document_shows_when_it_expired(self):
+        self.assertEqual(document_detail("Apto físico", "14/12/2026", True), "Apto físico (venció el 14/12/2026)")
+
+    def test_upcoming_document_shows_days_left(self):
+        today = date(2026, 12, 10)
+        self.assertEqual(
+            document_detail("Apto físico", "15/12/2026", False, today), "Apto físico (vence el 15/12/2026, faltan 5 días)"
+        )
+        self.assertEqual(
+            document_detail("DNI", "11/12/2026", False, today), "DNI (vence el 11/12/2026, falta 1 día)"
+        )
 
 
 class PhonesTest(TestCase):

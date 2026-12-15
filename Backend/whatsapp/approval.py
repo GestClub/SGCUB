@@ -148,8 +148,8 @@ def notify_receipt_rejection(receipt_id, client=None):
     reason = receipt.motivo_rechazo.replace("\n", " ")
     if is_service_window_open(receipt.telefono, receipt.bsuid):
         text = (
-            f"Hola {reader}, no pudimos validar el comprobante de transferencia por ${amount} enviado el {sent_on}. "
-            f"Motivo: {reason}. Comunicate con la secretaría del club."
+            f"Hola *{reader}*, no pudimos validar el comprobante de transferencia por *${amount}* enviado el *{sent_on}*.\n"
+            f"*Motivo:* {reason}.\n\nPor favor, comunicate con la secretaría del club."
         )
         return send_text_message(receipt.telefono, text, client=client, person=receipt.mensaje.persona)
     template = approved_template(UsoPlantilla.COMPROBANTE_RECHAZADO)

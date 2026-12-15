@@ -20,7 +20,7 @@ SERVICE_WINDOW = timedelta(hours=24)
 
 DEFAULT_USES = {
     "recibo_pago": UsoPlantilla.RECIBO_PAGO,
-    "recordatorio_vencimiento_cuota": UsoPlantilla.RECORDATORIO_CUOTA,
+    "aviso_vencimiento_cuota": UsoPlantilla.RECORDATORIO_CUOTA,
     "documentacion_por_vencer": UsoPlantilla.DOCUMENTACION_POR_VENCER,
     "aviso_cuotas_vencidas": UsoPlantilla.CUOTAS_VENCIDAS,
     "aviso_deuda": UsoPlantilla.DEUDA,
