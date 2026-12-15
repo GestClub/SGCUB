@@ -27,7 +27,7 @@ from .models import (
     TipoMensaje,
     UsoPlantilla,
 )
-from .phones import find_persona_by_phone, phone_key
+from .phones import find_persona_by_phone, outbound_wa_id, phone_key
 from .services import send_template_message, send_text_message, sync_templates
 
 SECRET = "app-secret"
@@ -314,6 +314,7 @@ class ClientTest(TestCase):
         body = session.request.call_args.kwargs["json"]
         self.assertEqual(method, "POST")
         self.assertEqual(url, "https://graph.test/v23.0/PN/messages")
+        self.assertEqual(body["to"], "542215551234")
         self.assertEqual(body["template"]["name"], "recibo_pago")
         self.assertEqual(body["template"]["components"][0]["parameters"][0]["document"]["id"], "M1")
         self.assertEqual(body["template"]["components"][1]["parameters"][1]["text"], "1000")
@@ -418,6 +419,11 @@ class PhonesTest(TestCase):
     def test_key_ignores_9_and_15(self):
         self.assertEqual(phone_key("5492215551234"), phone_key("542215551234"))
         self.assertEqual(phone_key("(221) 15-555-1234"), "2215551234")
+
+    def test_outbound_removes_argentine_9(self):
+        self.assertEqual(outbound_wa_id("+54 9 11 4989-2445"), "541149892445")
+        self.assertEqual(outbound_wa_id("541149892445"), "541149892445")
+        self.assertEqual(outbound_wa_id("5215512345678"), "5215512345678")
 
     def test_finds_person_by_last_10_digits(self):
         person = Persona.objects.create(nombre="Ana", apellido="Paz", dni="30111222", telefono="221 555 1234")

@@ -3,6 +3,8 @@ import time
 import requests
 from django.conf import settings
 
+from .phones import outbound_wa_id
+
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 ERROR_MESSAGES = {
@@ -116,7 +118,7 @@ class WhatsAppClient:
         return self._send(method, self._url(path), **kwargs).json()
 
     def _send_message(self, to, payload):
-        body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, **payload}
+        body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": outbound_wa_id(to), **payload}
         data = self._json("POST", f"{self.phone_number_id}/messages", json=body)
         messages = data.get("messages") or [{}]
         return messages[0].get("id")

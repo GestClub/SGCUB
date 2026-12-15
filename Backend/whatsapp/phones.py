@@ -14,6 +14,13 @@ def clean_wa_id(value):
     return re.sub(r"\D", "", str(value or ""))
 
 
+def outbound_wa_id(value):
+    digits = clean_wa_id(value)
+    if len(digits) == 13 and digits.startswith("549"):
+        return "54" + digits[3:]
+    return digits
+
+
 def find_persona_by_phone(phone):
     from padron.models import Persona
 
