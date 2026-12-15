@@ -259,7 +259,7 @@ class WebhookTemplateTest(TestCase):
         self.url = reverse("whatsapp-webhook")
         self.template = PlantillaWhatsApp.objects.create(
             meta_id="111",
-            nombre="recibo_pago",
+            nombre="recibo_de_pago",
             idioma="es_AR",
             categoria=CategoriaPlantilla.UTILITY,
             estado=EstadoPlantilla.PENDING,
@@ -272,7 +272,7 @@ class WebhookTemplateTest(TestCase):
     def test_template_approval(self):
         self.post(
             "message_template_status_update",
-            {"event": "APPROVED", "message_template_id": 111, "message_template_name": "recibo_pago",
+            {"event": "APPROVED", "message_template_id": 111, "message_template_name": "recibo_de_pago",
              "message_template_language": "es_AR", "reason": "NONE"},
         )
         self.template.refresh_from_db()
@@ -291,7 +291,7 @@ class WebhookTemplateTest(TestCase):
     def test_recategorization_to_marketing_raises_alert(self):
         self.post(
             "template_category_update",
-            {"message_template_id": 111, "message_template_name": "recibo_pago", "message_template_language": "es_AR",
+            {"message_template_id": 111, "message_template_name": "recibo_de_pago", "message_template_language": "es_AR",
              "previous_category": "UTILITY", "new_category": "MARKETING"},
         )
         self.template.refresh_from_db()
@@ -309,7 +309,7 @@ class ClientTest(TestCase):
     def test_template_send_with_document_and_params(self):
         client, session = client_with(fake_response(payload={"messages": [{"id": "wamid.X"}]}))
         wamid = client.send_template(
-            "5492215551234", "recibo_pago", "es_AR", ["Ana", "1000"], {"media_id": "M1", "filename": "recibo.pdf"}
+            "5492215551234", "recibo_de_pago", "es_AR", ["Ana", "1000"], {"media_id": "M1", "filename": "recibo.pdf"}
         )
         self.assertEqual(wamid, "wamid.X")
         method, url = session.request.call_args.args
@@ -317,7 +317,7 @@ class ClientTest(TestCase):
         self.assertEqual(method, "POST")
         self.assertEqual(url, "https://graph.test/v23.0/PN/messages")
         self.assertEqual(body["to"], "542215551234")
-        self.assertEqual(body["template"]["name"], "recibo_pago")
+        self.assertEqual(body["template"]["name"], "recibo_de_pago")
         self.assertEqual(body["template"]["components"][0]["parameters"][0]["document"]["id"], "M1")
         self.assertEqual(body["template"]["components"][1]["parameters"][1]["text"], "1000")
         self.assertEqual(session.request.call_args.kwargs["headers"]["Authorization"], "Bearer token")
@@ -376,13 +376,13 @@ class SyncTemplatesTest(TestCase):
         )
         client = MagicMock()
         client.list_templates.return_value = [
-            {"id": "1", "name": "recibo_pago", "language": "es_AR", "status": "APPROVED", "category": "UTILITY",
+            {"id": "1", "name": "recibo_de_pago", "language": "es_AR", "status": "APPROVED", "category": "UTILITY",
              "components": [{"type": "BODY", "text": "Hola {{1}}"}]},
             {"id": "2", "name": "aviso_deuda", "language": "es_AR", "status": "APPROVED", "category": "MARKETING"},
         ]
         result = sync_templates(client)
         self.assertEqual(result, {"sincronizadas": 2, "deshabilitadas": 1})
-        receipt = PlantillaWhatsApp.objects.get(nombre="recibo_pago")
+        receipt = PlantillaWhatsApp.objects.get(nombre="recibo_de_pago")
         self.assertEqual(receipt.uso, UsoPlantilla.RECIBO_PAGO)
         self.assertEqual(receipt.estado, EstadoPlantilla.APPROVED)
         self.assertEqual(receipt.meta_id, "1")
@@ -535,6 +535,18 @@ class NotificationChannelsTest(TestCase):
         tasks = sorted(call.args[0] for call in async_task.call_args_list)
         self.assertEqual(tasks, ["finanzas.tasks.enviar_comprobante_pago_email", "whatsapp.tasks.send_payment_receipt"])
 
+    def test_email_only_receipt_ignores_the_whatsapp_channel(self):
+        from unittest.mock import patch
+
+        from finanzas.services import notify_payment_receipt
+
+        enable_whatsapp(notificar_comprobante_pago=True, canal_comprobante_pago="WHATSAPP")
+        with patch("django_q.tasks.async_task") as async_task:
+            with self.captureOnCommitCallbacks(execute=True):
+                notify_payment_receipt(MagicMock(pk=7), email_only=True)
+        tasks = [call.args[0] for call in async_task.call_args_list]
+        self.assertEqual(tasks, ["finanzas.tasks.enviar_comprobante_pago_email"])
+
     def test_disabled_receipt_notification_sends_nothing(self):
         from unittest.mock import patch
 
@@ -588,7 +600,7 @@ class WhatsAppQueueTest(TestCase):
         self.configuration = enable_whatsapp(whatsapp_limite_diario=10, whatsapp_reserva_critica=2)
         self.member = adult_member()
         self.template = PlantillaWhatsApp.objects.create(
-            nombre="recibo_pago",
+            nombre="recibo_de_pago",
             idioma="es_AR",
             categoria=CategoriaPlantilla.UTILITY,
             estado=EstadoPlantilla.APPROVED,
@@ -645,7 +657,7 @@ class WhatsAppQueueTest(TestCase):
         self.assertEqual(summary["enviados"], 1)
         self.assertEqual(delivery.estado, EstadoNotificacion.ENVIADA)
         to, name, language, params, header = self.client_mock.send_template.call_args.args
-        self.assertEqual((to, name, language), ("5492215551234", "recibo_pago", "es_AR"))
+        self.assertEqual((to, name, language), ("5492215551234", "recibo_de_pago", "es_AR"))
         self.assertEqual(params[0], "Ana")
         self.assertEqual(header, {"media_id": "MEDIA", "filename": "recibo.pdf"})
         record = MensajeWhatsApp.objects.get(wamid="wamid.T")

@@ -77,7 +77,8 @@ def approve_receipt(receipt_id, socio_id, cuota_ids, amount, payment_method="", 
     operation = f" (operación {receipt.numero_operacion})" if receipt.numero_operacion else ""
     note = (note or f"Transferencia recibida por WhatsApp{operation}")[:200]
     payment, voucher = register_payment(
-        socio_id, cuota_ids, [{"medio_de_pago": payment_method, "monto": amount}], amount, note, user
+        socio_id, cuota_ids, [{"medio_de_pago": payment_method, "monto": amount}], amount, note, user,
+        email_receipt_only=True,
     )
     receipt.pago = payment
     receipt.monto = amount

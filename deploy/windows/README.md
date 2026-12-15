@@ -266,7 +266,7 @@ El sistema envía recibos, recordatorios y avisos por WhatsApp, y recibe comprob
 ### Requisitos en Meta
 - Número dedicado (chip prepago) registrado en la API, con el PIN de verificación en dos pasos guardado. Mantener el chip con saldo para no perder la línea.
 - Perfil del negocio completo, método de pago cargado en la cuenta de WhatsApp y, si Meta lo pide, el negocio verificado. Sin esto Meta bloquea los envíos; el estado aparece en **Configuración > Comunicaciones > Servicio de WhatsApp**.
-- Plantillas creadas y aprobadas en WhatsApp Manager (idioma `es_AR`, categoría Utilidad): `recibo_pago`, `aviso_vencimiento_cuota`, `documentacion_por_vencer`, `documentacion_vencida`, `documentacion_pendiente`, `aviso_cuotas_vencidas`, `aviso_deuda` y `comprobante_rechazado`. Si se cambia de cuenta de WhatsApp (por ejemplo, del número de prueba al definitivo), hay que crearlas de nuevo.
+- Plantillas creadas y aprobadas en WhatsApp Manager (idioma `es_AR`, categoría Utilidad): `recibo_de_pago`, `aviso_vencimiento_cuota`, `documentacion_por_vencer`, `documentacion_vencida`, `documentacion_pendiente`, `aviso_cuotas_vencidas`, `aviso_deuda` y `comprobante_rechazado`. Si se cambia de cuenta de WhatsApp (por ejemplo, del número de prueba al definitivo), hay que crearlas de nuevo.
 
 ### Variables en `C:\sgcub\.env`
 ```ini

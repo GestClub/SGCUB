@@ -6291,7 +6291,7 @@ class WhatsAppPaymentReceiptTest(PagoTestBase):
 		config.whatsapp_habilitado = True
 		config.save()
 		PlantillaWhatsApp.objects.create(
-			nombre="recibo_pago", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.APPROVED,
+			nombre="recibo_de_pago", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.APPROVED,
 			uso=UsoPlantilla.RECIBO_PAGO, componentes=[{"type": "HEADER", "format": "DOCUMENT"}],
 		)
 		pago, comprobante = register_payment(
@@ -6632,6 +6632,23 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(response.data["recibo"]["numero"], Comprobante.objects.get(pago=self.receipt.pago).numero)
 		self.assertTrue(ItemPago.objects.filter(pago=self.receipt.pago, medio_de_pago="Transferencia").exists())
 		self.assertTrue(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_APROBADO, entidad_id=self.receipt.pk).exists())
+
+	def test_approved_receipt_is_sent_only_by_email(self):
+		from unittest.mock import patch
+		from configuracion.models import ConfiguracionGeneral
+		config = ConfiguracionGeneral.load()
+		config.whatsapp_habilitado = True
+		config.notificar_comprobante_pago = True
+		config.canal_comprobante_pago = "WHATSAPP"
+		config.save()
+
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				self.assertEqual(self.approve().status_code, 200)
+
+		tasks = [call.args[0] for call in async_task.call_args_list]
+		self.assertIn("finanzas.tasks.enviar_comprobante_pago_email", tasks)
+		self.assertNotIn("whatsapp.tasks.send_payment_receipt", tasks)
 
 	def test_a_receipt_cannot_be_approved_twice(self):
 		self.assertEqual(self.approve().status_code, 200)
