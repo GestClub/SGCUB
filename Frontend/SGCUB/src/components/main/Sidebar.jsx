@@ -212,6 +212,18 @@ export default function Sidebar({ collapsed, onToggle, mobile = false, mobileOpe
                 <span className="app-sidebar-section-chevron material-symbols-outlined" aria-hidden="true">chevron_right</span>
               </summary>
               <div className="flex flex-col gap-0.5 pl-3 border-l-2 border-outline-variant/30 ml-4 my-0.5">
+                <NavLink to="/finanzas/comprobantes-whatsapp" className={({ isActive }) => `app-sidebar-link flex items-center justify-between px-space-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors ${isActive ? 'app-sidebar-link--active' : ''}`}>
+                  <span className="app-sidebar-subitem-main">
+                    <span className="app-sidebar-subitem-icon material-symbols-outlined" aria-hidden="true">mark_chat_read</span>
+                    <span className="app-sidebar-label text-base">Revisión de pagos</span>
+                  </span>
+                  {pendingReceipts > 0 && (
+                    <span className="app-sidebar-badges font-label-sm flex items-center">
+                      <StatusBadge badge={{ tono: 'info', label: String(pendingReceipts), title: 'Comprobantes pendientes de revisión' }} />
+                      <span className="sr-only">comprobantes pendientes de revisión</span>
+                    </span>
+                  )}
+                </NavLink>
                 <NavLink to="/caja" className={({ isActive }) => `app-sidebar-link flex items-center justify-between px-space-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors ${isActive ? 'app-sidebar-link--active' : ''}`}>
                   <span className="app-sidebar-subitem-main">
                     <span className="app-sidebar-subitem-icon material-symbols-outlined" aria-hidden="true">point_of_sale</span>
@@ -223,18 +235,6 @@ export default function Sidebar({ collapsed, onToggle, mobile = false, mobileOpe
                     <span className="app-sidebar-subitem-icon material-symbols-outlined" aria-hidden="true">receipt_long</span>
                     <span className="app-sidebar-label text-base">Cuotas</span>
                   </span>
-                </NavLink>
-                <NavLink to="/finanzas/comprobantes-whatsapp" className={({ isActive }) => `app-sidebar-link flex items-center justify-between px-space-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors ${isActive ? 'app-sidebar-link--active' : ''}`}>
-                  <span className="app-sidebar-subitem-main">
-                    <span className="app-sidebar-subitem-icon material-symbols-outlined" aria-hidden="true">mark_chat_read</span>
-                    <span className="app-sidebar-label text-base">Comprobantes por WhatsApp</span>
-                  </span>
-                  {pendingReceipts > 0 && (
-                    <span className="app-sidebar-badges font-label-sm flex items-center">
-                      <StatusBadge badge={{ tono: 'info', label: String(pendingReceipts), title: 'Comprobantes pendientes de revisión' }} />
-                      <span className="sr-only">comprobantes pendientes de revisión</span>
-                    </span>
-                  )}
                 </NavLink>
                 <NavLink to="/resumen-financiero" className={({ isActive }) => `app-sidebar-link flex items-center justify-between px-space-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors ${isActive ? 'app-sidebar-link--active' : ''}`}>
                   <span className="app-sidebar-subitem-main">

@@ -26,6 +26,23 @@ const summaryTone = (rows) => {
 
 const NEEDS_ACTION = new Set(['error', 'warning'])
 const AUTOMATIONS = { to: '/automatizaciones' }
+const PAYMENT_REVIEW_PATH = '/finanzas/comprobantes-whatsapp'
+
+function paymentReviewRow(review) {
+  const base = { key: 'payment-review', title: 'Revisión de pagos', to: PAYMENT_REVIEW_PATH }
+  const pending = review?.pending ?? 0
+  if (pending === 0) {
+    return { ...base, description: 'No hay comprobantes de transferencia por revisar.', tone: 'success', status: 'Al día' }
+  }
+  const count = pending === 1 ? '1 comprobante de transferencia espera' : `${formatCount(pending)} comprobantes de transferencia esperan`
+  const oldest = review.oldest ? ` El más antiguo llegó el ${formatDateTime(review.oldest)}.` : ''
+  return {
+    ...base,
+    description: `${count} revisión.${oldest}`,
+    tone: 'warning',
+    status: pending === 1 ? '1 pendiente' : `${formatCount(pending)} pendientes`,
+  }
+}
 
 function categoriesRow(updated, year) {
   if (updated) return null
@@ -150,6 +167,7 @@ function backupRow(backup) {
 
 function buildRows(alerts, year) {
   return [
+    paymentReviewRow(alerts.payment_review),
     categoriesRow(alerts.categories_updated, year),
     recategorizationRow(alerts.recategorization, year),
     generationRow(alerts.last_generation),

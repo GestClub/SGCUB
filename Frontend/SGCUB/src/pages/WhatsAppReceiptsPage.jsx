@@ -97,8 +97,8 @@ export default function WhatsAppReceiptsPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        breadcrumb={[{ label: 'Finanzas' }, { label: 'Comprobantes por WhatsApp' }]}
-        title="Comprobantes por WhatsApp"
+        breadcrumb={[{ label: 'Finanzas' }, { label: 'Revisión de pagos' }]}
+        title="Revisión de comprobantes por WhatsApp"
         subtitle="Transferencias que los socios enviaron al WhatsApp del club. Revisá los datos leídos y aprobalas para registrar el pago."
       />
 
