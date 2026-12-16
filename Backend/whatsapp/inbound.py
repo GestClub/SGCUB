@@ -40,7 +40,6 @@ LOW_CONFIDENCE = 0.7
 IGNORED_TYPES = {"reaction", "system", "unsupported", "button", "interactive", "order"}
 DUPLICATE_REPLY = "Este comprobante ya fue recibido. No hace falta que lo envíes de nuevo."
 MANUAL_PROVIDER = "manual"
-MANUAL_WARNING = "Cargá el monto, la fecha y el número de operación leyendo el comprobante"
 AMOUNT_FRAGMENT = re.compile(r"\s*(?:por\s*)?\$?\s*\{monto\}")
 RECEIPT_CHANNEL_SENTENCE = re.compile(r"\s*[^.!?\n]*\{via_recibo\}[^.!?\n]*[.!?]?")
 SPACE_BEFORE_PUNCTUATION = re.compile(r"[ \t]+([!?.,])")
@@ -53,7 +52,6 @@ CHAT_RECEIPT_TEXTS = {
     CanalReciboChoices.WHATSAPP: "por WhatsApp",
     CanalReciboChoices.NINGUNO: "por este medio",
 }
-NO_AMOUNT_WARNING = "La lectura automática no encontró el monto: cargalo leyendo el comprobante"
 
 ACTIVE_STATES = [
     EstadoComprobanteTransferencia.PROCESANDO,
@@ -309,18 +307,12 @@ def leave_for_manual_review(receipt, configuration, client, notify=True):
     message = receipt.mensaje
     receipt.proveedor_lectura = MANUAL_PROVIDER
     receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, None, observations_of(receipt))
-    receipt.advertencias = [MANUAL_WARNING, *receipt_warnings(receipt, configuration)]
+    receipt.advertencias = receipt_warnings(receipt, configuration)
     receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
     receipt.save()
     if notify:
         acknowledge_on_arrival([receipt], configuration, client)
     return receipt
-
-
-def reading_warnings(data):
-    if data.is_receipt and data.amount is None:
-        return [NO_AMOUNT_WARNING]
-    return []
 
 
 def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader, notify=True):
@@ -345,7 +337,7 @@ def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader, 
             reply(message, DUPLICATE_REPLY, client, RECEIPT_REPLY)
         return receipt
     receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, data, observations_of(receipt))
-    receipt.advertencias = [*reading_warnings(data), *receipt_warnings(receipt, configuration)]
+    receipt.advertencias = receipt_warnings(receipt, configuration)
     receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
     receipt.save()
     if notify:

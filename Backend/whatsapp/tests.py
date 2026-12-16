@@ -1020,7 +1020,7 @@ class InboundReceiptTest(TestCase):
         self.assertEqual(self.replies(), ["¡Hola! Recibimos tu comprobante por $1.500,00. Una vez validado, te enviaremos el recibo por correo electrónico."])
 
     def test_without_reader_the_receipt_waits_for_manual_review(self):
-        from .inbound import MANUAL_WARNING, process_inbound_message, retry_unread_receipts
+        from .inbound import process_inbound_message, retry_unread_receipts
         from .models import EstadoComprobanteTransferencia
 
         with override_settings(RECEIPT_READER_PROVIDER="manual"):
@@ -1030,7 +1030,7 @@ class InboundReceiptTest(TestCase):
         self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
         self.assertEqual((receipt.proveedor_lectura, receipt.monto), ("manual", None))
         self.assertTrue(receipt.archivo.name)
-        self.assertEqual(receipt.advertencias, [MANUAL_WARNING])
+        self.assertEqual(receipt.advertencias, [])
         self.assertEqual(self.replies(), ["¡Hola! Recibimos tu comprobante."])
 
     def test_reply_without_amount_drops_the_amount_fragment(self):
@@ -1077,13 +1077,12 @@ class InboundReceiptTest(TestCase):
         self.assertEqual(self.replies(), ["¡Hola! Recibimos tu comprobante."])
 
     def test_receipt_without_amount_goes_to_manual_review(self):
-        from .inbound import NO_AMOUNT_WARNING
         from .models import EstadoComprobanteTransferencia
 
         receipt = self.process(self.inbound(), self.reader(amount=None))
 
         self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
-        self.assertEqual(receipt.advertencias[0], NO_AMOUNT_WARNING)
+        self.assertEqual(receipt.advertencias, [])
 
     def test_same_file_or_same_operation_is_a_duplicate(self):
         from .inbound import DUPLICATE_REPLY
