@@ -19,7 +19,6 @@ logger = logging.getLogger(__name__)
 
 PENDING_STATES = [
     EstadoComprobanteTransferencia.PENDIENTE_APROBACION,
-    EstadoComprobanteTransferencia.ILEGIBLE,
     EstadoComprobanteTransferencia.RECIBIDO,
     EstadoComprobanteTransferencia.DUPLICADO,
 ]

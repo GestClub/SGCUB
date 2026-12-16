@@ -577,7 +577,6 @@ RESOLVED_STATES = [
     EstadoComprobanteTransferencia.APROBADO,
     EstadoComprobanteTransferencia.RECHAZADO,
     EstadoComprobanteTransferencia.DUPLICADO,
-    EstadoComprobanteTransferencia.ILEGIBLE,
     EstadoComprobanteTransferencia.NO_ES_COMPROBANTE,
 ]
 

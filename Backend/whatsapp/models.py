@@ -130,7 +130,6 @@ class EstadoComprobanteTransferencia(models.TextChoices):
     RECIBIDO = "RECIBIDO", "Recibido"
     PROCESANDO = "PROCESANDO", "Procesando"
     PENDIENTE_APROBACION = "PENDIENTE_APROBACION", "Pendiente de aprobación"
-    ILEGIBLE = "ILEGIBLE", "Ilegible"
     DUPLICADO = "DUPLICADO", "Duplicado"
     APROBADO = "APROBADO", "Aprobado"
     RECHAZADO = "RECHAZADO", "Rechazado"

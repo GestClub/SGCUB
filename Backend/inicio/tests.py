@@ -161,7 +161,7 @@ class ResumenInicioAlertasTests(ResumenInicioTestCase):
         self.assertEqual(self.alerts()["payment_review"], {"pending": 0, "oldest": None})
         message = MensajeWhatsApp.objects.create(direccion=DireccionMensaje.ENTRANTE, telefono="5492215551234")
         first = ComprobanteTransferencia.objects.create(mensaje=message, estado=EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
-        ComprobanteTransferencia.objects.create(mensaje=message, estado=EstadoComprobanteTransferencia.ILEGIBLE)
+        ComprobanteTransferencia.objects.create(mensaje=message, estado=EstadoComprobanteTransferencia.DUPLICADO)
         ComprobanteTransferencia.objects.create(mensaje=message, estado=EstadoComprobanteTransferencia.APROBADO)
 
         review = self.alerts()["payment_review"]
