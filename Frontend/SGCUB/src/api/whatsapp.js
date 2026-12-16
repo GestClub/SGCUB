@@ -57,6 +57,11 @@ export const approveWhatsAppReceipt = async (id, payload) => {
   return response.data
 }
 
+export const discardWhatsAppReceipt = async (id) => {
+  const response = await api.post(`${whatsappEndpoint}comprobantes/${id}/no-comprobante/`)
+  return response.data
+}
+
 export const rejectWhatsAppReceipt = async (id, payload) => {
   const response = await api.post(`${whatsappEndpoint}comprobantes/${id}/rechazar/`, payload)
   return response.data

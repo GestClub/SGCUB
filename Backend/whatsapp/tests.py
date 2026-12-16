@@ -998,14 +998,24 @@ class InboundReceiptTest(TestCase):
 
         self.assertTrue(self.replies()[0].endswith("te enviaremos el recibo por WhatsApp."))
 
-    def test_files_that_are_not_receipts_are_unreadable(self):
-        from .inbound import UNREADABLE_REPLY
+    def test_files_the_reader_does_not_recognize_go_to_manual_review(self):
+        from .inbound import NOT_RECEIPT_WARNING
         from .models import EstadoComprobanteTransferencia
 
         receipt = self.process(self.inbound(), self.reader(is_receipt=False, amount=None))
 
-        self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.ILEGIBLE)
-        self.assertEqual(self.replies(), [UNREADABLE_REPLY])
+        self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
+        self.assertEqual(receipt.advertencias[0], NOT_RECEIPT_WARNING)
+        self.assertEqual(self.replies(), ["¡Hola! Recibimos tu comprobante."])
+
+    def test_receipt_without_amount_goes_to_manual_review(self):
+        from .inbound import NO_AMOUNT_WARNING
+        from .models import EstadoComprobanteTransferencia
+
+        receipt = self.process(self.inbound(), self.reader(amount=None))
+
+        self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
+        self.assertEqual(receipt.advertencias[0], NO_AMOUNT_WARNING)
 
     def test_same_file_or_same_operation_is_a_duplicate(self):
         from .inbound import DUPLICATE_REPLY

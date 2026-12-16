@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Checkbox, Modal, Textarea } from '@mantine/core'
-import { approveWhatsAppReceipt, getWhatsAppReceiptAllocation, rejectWhatsAppReceipt } from '../../api/whatsapp'
+import { approveWhatsAppReceipt, discardWhatsAppReceipt, getWhatsAppReceiptAllocation, rejectWhatsAppReceipt } from '../../api/whatsapp'
+import useClubName from '../../hooks/useClubName'
+import { openWhatsAppChat } from '../../utils/whatsapp'
 import ComprobanteDetailModal from '../finanzas/ComprobanteDetailModal'
 import { AmountInput, SECONDARY_BUTTON_CLASS, SUBMIT_BUTTON_CLASS } from '../finanzas/formParts'
 import SocioPicker from '../finanzas/SocioPicker'
@@ -278,6 +280,13 @@ function AllocationPreview({ allocation, multiple }) {
 
 function ResolvedSummary({ receipt, onShowVoucher }) {
   const vouchers = receipt.recibos || []
+  if (receipt.estado === 'NO_ES_COMPROBANTE') {
+    return (
+      <p className="text-base text-on-surface">
+        Marcado como «No es un comprobante» por {receipt.resuelto_por_nombre || 'el sistema'} el {formatDate(receipt.resuelto_en)}.
+      </p>
+    )
+  }
   if (receipt.estado !== 'APROBADO') {
     return (
       <p className="text-base text-on-surface">
@@ -310,6 +319,25 @@ function ResolvedSummary({ receipt, onShowVoucher }) {
   )
 }
 
+function ConversationButton({ phone, clubName }) {
+  const open = () => openWhatsAppChat({
+    phone: `+${phone}`,
+    message: `¡Hola! Te escribimos de ${clubName} por el comprobante que nos enviaste.`,
+  })
+  return (
+    <button
+      type="button"
+      onClick={open}
+      disabled={!phone}
+      title={phone ? undefined : 'El remitente no compartió su número de teléfono'}
+      className={`${SECONDARY_BUTTON_CLASS} self-start`}
+    >
+      <span className="material-symbols-outlined text-[20px]" aria-hidden="true">chat</span>
+      Abrir conversación
+    </button>
+  )
+}
+
 const initialSelection = (suggestions) => {
   const phoneMatches = suggestions.filter((suggestion) => suggestion.por_telefono)
   return phoneMatches.length === 1 ? [{ socio_id: phoneMatches[0].socio_id, nombre: phoneMatches[0].nombre }] : []
@@ -321,7 +349,7 @@ function ReviewForm({ receipt, onResolved }) {
   const [operationNumber, setOperationNumber] = useState(receipt.numero_operacion || '')
   const [multiple, setMultiple] = useState(false)
   const [socios, setSocios] = useState(() => initialSelection(receipt.socios_sugeridos))
-  const [rejecting, setRejecting] = useState(false)
+  const [mode, setMode] = useState('review')
   const [reason, setReason] = useState('')
   const [showErrors, setShowErrors] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -350,6 +378,14 @@ function ReviewForm({ receipt, onResolved }) {
     submit(() => approveWhatsAppReceipt(receipt.id, { ...operationData, socio_ids: socioIds }), 'No se pudo aprobar el comprobante.')
   }
 
+  const changeMode = (next) => {
+    setMode(next)
+    setShowErrors(false)
+    setError('')
+  }
+
+  const discard = () => submit(() => discardWhatsAppReceipt(receipt.id), 'No se pudo marcar el archivo.')
+
   const reject = () => {
     setShowErrors(true)
     if (!operationReady || !reason.trim()) return
@@ -375,7 +411,21 @@ function ReviewForm({ receipt, onResolved }) {
         <DataLine label="Banco o billetera">{receipt.banco_origen}</DataLine>
         <DataLine label="Cuenta de destino">{receipt.cuenta_destino}</DataLine>
       </div>
-      {rejecting ? (
+      {mode === 'discard' && (
+        <>
+          <Notice icon="do_not_disturb_on">
+            El archivo se va a marcar como «No es un comprobante» y deja de estar pendiente. No se registra ningún pago ni se le avisa al remitente.
+          </Notice>
+          {error && <p role="alert" className="text-sm text-error">{error}</p>}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => changeMode('review')} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>Volver</button>
+            <button type="button" onClick={discard} disabled={busy} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>
+              {busy ? 'Guardando...' : 'No es un comprobante'}
+            </button>
+          </div>
+        </>
+      )}
+      {mode === 'reject' && (
         <>
           <Textarea
             label="Motivo del rechazo"
@@ -391,13 +441,14 @@ function ReviewForm({ receipt, onResolved }) {
           />
           {error && <p role="alert" className="text-sm text-error">{error}</p>}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={() => { setRejecting(false); setShowErrors(false) }} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>Volver</button>
+            <button type="button" onClick={() => changeMode('review')} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>Volver</button>
             <button type="button" onClick={reject} disabled={busy} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>
               {busy ? 'Rechazando...' : 'Rechazar comprobante'}
             </button>
           </div>
         </>
-      ) : (
+      )}
+      {mode === 'review' && (
         <>
           <SocioSelection
             suggestions={receipt.socios_sugeridos}
@@ -411,7 +462,11 @@ function ReviewForm({ receipt, onResolved }) {
           <AllocationPreview allocation={allocation} multiple={multiple} />
           {error && <p role="alert" className="text-sm text-error">{error}</p>}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={() => { setRejecting(true); setShowErrors(false) }} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>
+            <button type="button" onClick={() => changeMode('discard')} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">do_not_disturb_on</span>
+              No es un comprobante
+            </button>
+            <button type="button" onClick={() => changeMode('reject')} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">block</span>
               Rechazar
             </button>
@@ -429,6 +484,7 @@ function ReviewForm({ receipt, onResolved }) {
 export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, onResolved }) {
   const [receipt, setReceipt] = useState(initialReceipt)
   const [voucherId, setVoucherId] = useState(null)
+  const clubName = useClubName()
   const sender = useMemo(() => [senderName(receipt), receipt.telefono && formatReceiptPhone(`+${receipt.telefono}`)].filter(Boolean).join(' · '), [receipt])
 
   const resolved = (updated) => {
@@ -450,6 +506,7 @@ export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, o
               <p className="text-sm text-on-surface-variant">{sender}</p>
               <StatusBadge badge={receiptBadge(receipt)} />
             </div>
+            <ConversationButton phone={receipt.telefono} clubName={clubName} />
             {isPending(receipt) ? (
               <ReviewForm receipt={receipt} onResolved={resolved} />
             ) : (

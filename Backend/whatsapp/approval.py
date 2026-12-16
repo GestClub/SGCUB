@@ -156,6 +156,24 @@ def reject_receipt(receipt_id, reason, amount, operation_date, operation_number=
     return receipt
 
 
+def discard_receipt(receipt_id, user=None):
+    with transaction.atomic():
+        receipt = lock_pending(receipt_id)
+        receipt.estado = EstadoComprobanteTransferencia.NO_ES_COMPROBANTE
+        receipt.resuelto_por = user
+        receipt.resuelto_en = timezone.now()
+        receipt.save()
+        record_event(
+            ModuloAuditoriaChoices.FINANZAS,
+            AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_DESCARTADO,
+            "Archivo de WhatsApp marcado como «No es un comprobante»",
+            entity=audit_entity(receipt),
+            detail={"telefono": receipt.telefono},
+            user=user,
+        )
+    return receipt
+
+
 def queue_rejection_notice(receipt_id):
     from django_q.tasks import async_task
 

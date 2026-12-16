@@ -132,6 +132,7 @@ class EstadoComprobanteTransferencia(models.TextChoices):
     DUPLICADO = "DUPLICADO", "Duplicado"
     APROBADO = "APROBADO", "Aprobado"
     RECHAZADO = "RECHAZADO", "Rechazado"
+    NO_ES_COMPROBANTE = "NO_ES_COMPROBANTE", "No es un comprobante"
 
 
 def receipt_upload_path(instance, filename):

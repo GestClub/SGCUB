@@ -42,7 +42,8 @@ RECEIPT_CHANNEL_TEXTS = {
     CanalReciboChoices.MAIL: "por correo electrónico",
     CanalReciboChoices.WHATSAPP: "por WhatsApp",
 }
-UNREADABLE_REPLY = "No pudimos leer el comprobante. Enviá una captura clara o el PDF de la transferencia."
+NOT_RECEIPT_WARNING = "La lectura automática no reconoció un comprobante en el archivo: revisalo o marcalo como «No es un comprobante»"
+NO_AMOUNT_WARNING = "La lectura automática no encontró el monto: cargalo leyendo el comprobante"
 
 ACTIVE_STATES = [
     EstadoComprobanteTransferencia.PROCESANDO,
@@ -265,6 +266,14 @@ def leave_for_manual_review(receipt, configuration, client):
     return receipt
 
 
+def reading_warnings(data):
+    if not data.is_receipt:
+        return [NOT_RECEIPT_WARNING]
+    if data.amount is None:
+        return [NO_AMOUNT_WARNING]
+    return []
+
+
 def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader):
     message = receipt.mensaje
     if reader is None:
@@ -278,12 +287,7 @@ def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader):
         receipt.save(update_fields=["estado", "advertencias", "actualizado_en"])
         return receipt
     apply_reading(receipt, data)
-    if not data.is_receipt or data.amount is None:
-        receipt.estado = EstadoComprobanteTransferencia.ILEGIBLE
-        receipt.save()
-        reply(message, UNREADABLE_REPLY, client, RECEIPT_REPLY)
-        return receipt
-    original = operation_duplicate(receipt)
+    original = operation_duplicate(receipt) if data.is_receipt else None
     if original:
         receipt.estado = EstadoComprobanteTransferencia.DUPLICADO
         receipt.duplicado_de = original
@@ -291,7 +295,7 @@ def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader):
         reply(message, DUPLICATE_REPLY, client, RECEIPT_REPLY)
         return receipt
     receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, data)
-    receipt.advertencias = receipt_warnings(receipt, configuration)
+    receipt.advertencias = [*reading_warnings(data), *receipt_warnings(receipt, configuration)]
     receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
     receipt.save()
     send_receipt_reply(receipt, configuration, client)
@@ -367,6 +371,7 @@ RESOLVED_STATES = [
     EstadoComprobanteTransferencia.RECHAZADO,
     EstadoComprobanteTransferencia.DUPLICADO,
     EstadoComprobanteTransferencia.ILEGIBLE,
+    EstadoComprobanteTransferencia.NO_ES_COMPROBANTE,
 ]
 
 

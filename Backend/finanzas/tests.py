@@ -7022,6 +7022,23 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 				self.reject()
 		async_task.assert_not_called()
 
+	def test_a_file_can_be_marked_as_not_a_receipt_without_notifying(self):
+		from unittest.mock import patch
+		from auditoria.models import AccionAuditoriaChoices, EventoAuditoria
+		from whatsapp.models import EstadoComprobanteTransferencia
+
+		url = reverse("whatsapp-comprobante-descartar", args=[self.receipt.pk])
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				response = self.client.post(url)
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.assertEqual(response.data["estado"], EstadoComprobanteTransferencia.NO_ES_COMPROBANTE)
+		async_task.assert_not_called()
+		self.assertTrue(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_DESCARTADO).exists())
+		self.assertEqual(self.client.post(url).status_code, 400)
+		self.assertEqual(self.approve().status_code, 400)
+
 	def test_list_count_and_file(self):
 		from django.core.files.base import ContentFile
 		import shutil

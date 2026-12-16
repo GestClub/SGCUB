@@ -5,7 +5,7 @@ export const PENDING_STATES = ['PENDIENTE_APROBACION', 'ILEGIBLE', 'RECIBIDO', '
 export const RECEIPT_TABS = [
   { value: 'PENDIENTES', label: 'Pendientes', matches: (receipt) => PENDING_STATES.includes(receipt.estado) },
   { value: 'APROBADO', label: 'Aprobados', matches: (receipt) => receipt.estado === 'APROBADO' },
-  { value: 'RECHAZADO', label: 'Rechazados', matches: (receipt) => receipt.estado === 'RECHAZADO' },
+  { value: 'RECHAZADO', label: 'Rechazados', matches: (receipt) => ['RECHAZADO', 'NO_ES_COMPROBANTE'].includes(receipt.estado) },
   { value: 'TODOS', label: 'Todos', matches: () => true },
 ]
 
@@ -17,6 +17,7 @@ const RECEIPT_BADGES = {
   DUPLICADO: { label: 'Duplicado', tono: 'alerta', icon: 'content_copy' },
   APROBADO: { label: 'Aprobado', tono: 'ok', icon: 'check_circle' },
   RECHAZADO: { label: 'Rechazado', tono: 'neutro', icon: 'block' },
+  NO_ES_COMPROBANTE: { label: 'No es comprobante', tono: 'neutro', icon: 'do_not_disturb_on' },
 }
 
 export const receiptBadge = (receipt) => RECEIPT_BADGES[receipt.estado] ?? { label: receipt.estado_display, tono: 'neutro' }

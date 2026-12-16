@@ -290,6 +290,19 @@ def reject_receipt_view(request, pk):
     return Response(ComprobanteTransferenciaSerializer(_receipts().get(pk=receipt.pk)).data)
 
 
+@extend_schema(tags=["WhatsApp"], summary="Marca un archivo recibido por WhatsApp como «No es un comprobante»", request=None)
+@api_view(["POST"])
+def discard_receipt_view(request, pk):
+    from .approval import ApprovalError, discard_receipt
+
+    user = request.user if request.user.is_authenticated else None
+    try:
+        receipt = discard_receipt(pk, user)
+    except ApprovalError as exc:
+        return Response({"detail": str(exc)}, status=400)
+    return Response(ComprobanteTransferenciaSerializer(_receipts().get(pk=receipt.pk)).data)
+
+
 @extend_schema(tags=["WhatsApp"], summary="Cómo se imputaría un comprobante entre los socios elegidos")
 @api_view(["GET"])
 def receipt_allocation(request):

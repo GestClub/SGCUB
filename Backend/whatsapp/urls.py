@@ -16,6 +16,7 @@ urlpatterns = [
     path("comprobantes/<int:pk>/archivo/", views.receipt_file, name="whatsapp-comprobante-archivo"),
     path("comprobantes/<int:pk>/aprobar/", views.approve_receipt_view, name="whatsapp-comprobante-aprobar"),
     path("comprobantes/<int:pk>/rechazar/", views.reject_receipt_view, name="whatsapp-comprobante-rechazar"),
+    path("comprobantes/<int:pk>/no-comprobante/", views.discard_receipt_view, name="whatsapp-comprobante-descartar"),
     path("avisos/disponible/", views.notice_availability, name="whatsapp-avisos-disponible"),
     path("avisos/preparar/", views.notice_preview, name="whatsapp-avisos-preparar"),
     path("avisos/", views.notice_send, name="whatsapp-avisos"),

@@ -54,6 +54,7 @@ class AccionAuditoriaChoices(models.TextChoices):
     DOCENTE_REACTIVADO = "DocenteReactivado", "Docente reactivado"
     COMPROBANTE_WHATSAPP_APROBADO = "ComprobanteWhatsAppAprobado", "Comprobante de WhatsApp aprobado"
     COMPROBANTE_WHATSAPP_RECHAZADO = "ComprobanteWhatsAppRechazado", "Comprobante de WhatsApp rechazado"
+    COMPROBANTE_WHATSAPP_DESCARTADO = "ComprobanteWhatsAppDescartado", "Archivo de WhatsApp descartado: no es un comprobante"
 
 
 class EntidadAuditoriaChoices(models.TextChoices):
