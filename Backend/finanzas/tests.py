@@ -6553,6 +6553,119 @@ class WhatsAppNoticeTest(PagoTestBase):
 		)
 
 
+class UnifiedNoticeTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from configuracion.models import ConfiguracionGeneral
+		self.socio.persona.email = "juan@test.com"
+		self.socio.persona.telefono = "2215551234"
+		self.socio.persona.acepta_whatsapp = True
+		self.socio.persona.save()
+		config = ConfiguracionGeneral.load()
+		config.club_telefono = "221 555-0000"
+		config.save()
+		self.agosto.estado_cuota = EstadoCuotaChoices.VENCIDA_1
+		self.agosto.save(update_fields=["estado_cuota"])
+
+	def preview(self, **data):
+		return self.client.post(reverse("comunicaciones-avisos-vista-previa"), data, format="json")
+
+	def send(self, **data):
+		return self.client.post(reverse("comunicaciones-avisos"), data, format="json")
+
+	def expiring_document(self, days):
+		from documental.models import Documento, TipoDocumento
+		Documento.objects.create(
+			persona=self.socio.persona, tipo_documento=TipoDocumento.objects.get(nombre="DNI"),
+			fecha_vencimiento=timezone.now() + timedelta(days=days, hours=1),
+		)
+
+	def test_email_debt_notice_is_personalized_with_the_email_template(self):
+		response = self.preview(canal="MAIL", uso="DEUDA", socios=[self.socio.pk])
+
+		self.assertEqual(response.status_code, 200, response.data)
+		example = response.data["ejemplo"]
+		self.assertEqual(example["asunto"], "Saldo pendiente de Juan Paz")
+		self.assertTrue(example["texto"].startswith("Hola Juan!"))
+		self.assertIn("registra un saldo pendiente de $1.000,00", example["texto"])
+		self.assertIn("wa.me/5492215550000", example["texto"])
+		self.assertEqual(response.data["no_disponible"], "")
+
+	def test_members_without_email_are_excluded_with_the_reason(self):
+		other = Socio.objects.create(persona=Persona.objects.create(nombre="Eva", apellido="Sol", dni="56789013"))
+
+		response = self.preview(canal="MAIL", uso="DEUDA", socios=[self.socio.pk, other.pk])
+
+		self.assertEqual([item["socio"] for item in response.data["destinatarios"]], [self.socio.pk])
+		self.assertEqual(response.data["excluidos"][0]["motivo"], "El socio no tiene una dirección de correo electrónico válida")
+
+	def test_edited_email_template_is_used(self):
+		from comunicaciones.notices import email_template
+		template = email_template("CUOTAS_VENCIDAS")
+		template.asunto = "Aviso para {nombre}"
+		template.cuerpo = "{socio} debe {cantidad} cuota(s) por ${monto}"
+		template.save()
+
+		example = self.preview(canal="MAIL", uso="CUOTAS_VENCIDAS", socios=[self.socio.pk]).data["ejemplo"]
+
+		self.assertEqual((example["asunto"], example["texto"]), ("Aviso para Juan", "Juan Paz debe 1 cuota(s) por $1.000,00"))
+
+	@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_SEND_INTERVAL=0)
+	def test_sent_email_notice_delivers_each_personalized_message(self):
+		from django.core import mail
+		from comunicaciones.mail_queue import dispatch_batch
+		from comunicaciones.models import EnvioNotificacion, PrioridadEnvio
+
+		with self.captureOnCommitCallbacks(execute=False):
+			response = self.send(canal="MAIL", uso="COMUNICADO", socios=[self.socio.pk], texto="Mañana no hay entrenamiento.", asunto="Aviso importante")
+
+		self.assertEqual(response.status_code, 201, response.data)
+		envio = EnvioNotificacion.objects.get(notificacion_id=response.data["id"])
+		self.assertEqual((envio.canal, envio.prioridad, envio.asunto), ("MAIL", PrioridadEnvio.MASIVA, "Aviso importante"))
+		dispatch_batch()
+		self.assertEqual(len(mail.outbox), 1)
+		self.assertIn("Aviso importante", mail.outbox[0].subject)
+		self.assertIn("Hola Juan!\n\nMañana no hay entrenamiento.", mail.outbox[0].body)
+
+	def test_announcement_requires_its_text(self):
+		response = self.preview(canal="WHATSAPP", uso="COMUNICADO", socios=[self.socio.pk], texto="  ")
+
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("texto del comunicado", response.data["detail"])
+
+	def test_whatsapp_announcement_param_has_no_line_breaks(self):
+		response = self.preview(canal="WHATSAPP", uso="COMUNICADO", socios=[self.socio.pk], texto="Primera línea\nSegunda línea")
+
+		example = response.data["ejemplo"]
+		self.assertNotIn("parametros", example)
+		self.assertIn("Primera línea\nSegunda línea", example["texto"])
+		from whatsapp.notices import prepare_notice
+		recipients, _ = prepare_notice("COMUNICADO", [self.socio.pk], text="Primera línea\nSegunda línea")
+		self.assertEqual(recipients[0]["parametros"], ["Primera línea Segunda línea"])
+
+	def test_expiring_and_expired_documents_notices(self):
+		self.expiring_document(10)
+		due = (timezone.localdate() + timedelta(days=10)).strftime("%d/%m/%Y")
+
+		expiring = self.preview(canal="MAIL", uso="DOCUMENTACION_POR_VENCER", socios=[self.socio.pk]).data
+		expired = self.preview(canal="MAIL", uso="DOCUMENTACION_VENCIDA", socios=[self.socio.pk]).data
+
+		self.assertIn(f"DNI (vence el {due}, faltan 10 días)", expiring["ejemplo"]["texto"])
+		self.assertEqual(expired["excluidos"][0]["motivo"], "No tiene documentación vencida")
+
+	def test_notice_types_show_category_and_channel_availability(self):
+		types = {item["uso"]: item for item in self.client.get(reverse("comunicaciones-avisos-tipos")).data}
+
+		self.assertEqual(types["COMUNICADO"]["categoria"], "MARKETING")
+		self.assertEqual(types["DEUDA"]["categoria"], "UTILITY")
+		self.assertEqual(types["DEUDA"]["canales"]["MAIL"], "")
+		self.assertEqual(types["DEUDA"]["canales"]["WHATSAPP"], "WhatsApp no está habilitado.")
+
+	def test_channel_and_type_must_be_valid(self):
+		self.assertEqual(self.preview(canal="FAX", uso="DEUDA", socios=[self.socio.pk]).status_code, 400)
+		self.assertEqual(self.preview(canal="MAIL", uso="OTRO", socios=[self.socio.pk]).status_code, 400)
+
+
 class SuggestSociosTest(PagoTestBase):
 	def setUp(self):
 		super().setUp()

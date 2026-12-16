@@ -26,7 +26,11 @@ MANUAL_USES = (
     UsoPlantilla.CUOTAS_VENCIDAS,
     UsoPlantilla.DEUDA,
     UsoPlantilla.DOCUMENTACION_PENDIENTE,
+    UsoPlantilla.DOCUMENTACION_POR_VENCER,
+    UsoPlantilla.DOCUMENTACION_VENCIDA,
+    UsoPlantilla.COMUNICADO,
 )
+ANNOUNCEMENT_MAX_LENGTH = 1000
 
 
 class NoticeError(ValueError):
@@ -36,6 +40,17 @@ class NoticeError(ValueError):
 def notices_enabled(configuration=None):
     configuration = configuration or ConfiguracionGeneral.load()
     return configuration.mostrar_whatsapp_en_notificar and whatsapp_available(configuration)
+
+
+def clean_announcement(usage, text):
+    text = str(text or "").strip()
+    if usage != UsoPlantilla.COMUNICADO:
+        return ""
+    if not text:
+        raise NoticeError("Escribí el texto del comunicado.")
+    if len(text) > ANNOUNCEMENT_MAX_LENGTH:
+        raise NoticeError(f"El comunicado no puede superar los {ANNOUNCEMENT_MAX_LENGTH} caracteres.")
+    return text
 
 
 def notice_targets(usage, socio_ids=(), cuota_ids=()):
@@ -54,7 +69,12 @@ def notice_targets(usage, socio_ids=(), cuota_ids=()):
     return [(socio, None) for socio in Socio.objects.filter(pk__in=ids).select_related("persona")]
 
 
-def prepare_notice(usage, socio_ids=(), cuota_ids=()):
+def notice_priority(usage):
+    return PrioridadEnvio.MASIVA if usage == UsoPlantilla.COMUNICADO else PrioridadEnvio.ALTA
+
+
+def prepare_notice(usage, socio_ids=(), cuota_ids=(), text=""):
+    text = clean_announcement(usage, text)
     recipients, excluded = [], []
     for socio, cuota in notice_targets(usage, socio_ids, cuota_ids):
         base = {"socio": socio.pk, "cuota": cuota.pk if cuota else None, "nombre": full_name(socio.persona)}
@@ -67,13 +87,14 @@ def prepare_notice(usage, socio_ids=(), cuota_ids=()):
             cuota=cuota,
             canal=CanalNotificacion.WHATSAPP,
             estado=EstadoNotificacion.PROGRAMADA,
-            prioridad=PrioridadEnvio.ALTA,
+            prioridad=notice_priority(usage),
             datos_whatsapp={
                 "telefono": contact.phone,
                 "persona_id": contact.persona.pk,
                 "nombre": contact.nombre,
                 "destinatario": contact.destinatario,
                 "uso": usage,
+                **({"texto": text} if text else {}),
             },
         )
         try:
@@ -93,13 +114,13 @@ def prepare_notice(usage, socio_ids=(), cuota_ids=()):
     return sorted(recipients, key=sort_key), sorted(excluded, key=sort_key)
 
 
-def send_notice(usage, socio_ids=(), cuota_ids=(), user=None):
-    if not notices_enabled():
+def send_notice(usage, socio_ids=(), cuota_ids=(), user=None, text="", enabled=notices_enabled):
+    if not enabled():
         raise NoticeError("Los avisos por WhatsApp no están habilitados.")
     template = approved_template(usage)
     if template is None:
         raise NoticeError(f"No hay una plantilla aprobada para «{UsoPlantilla(usage).label}».")
-    recipients, excluded = prepare_notice(usage, socio_ids, cuota_ids)
+    recipients, excluded = prepare_notice(usage, socio_ids, cuota_ids, text)
     if not recipients:
         raise NoticeError("Ninguno de los socios puede recibir el aviso por WhatsApp.")
     with transaction.atomic():

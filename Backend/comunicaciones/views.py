@@ -461,3 +461,99 @@ def envio_notificacion_detail(request, pk):
 
     envio.delete()
     return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+NOTICE_CATEGORIES = {"COMUNICADO": "MARKETING"}
+
+
+def _notice_ids(value):
+    from whatsapp.notices import NoticeError
+
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list):
+        raise NoticeError("Se esperaba una lista de identificadores.")
+    try:
+        return [int(item) for item in value]
+    except (TypeError, ValueError):
+        raise NoticeError("Los identificadores deben ser números.")
+
+
+def _notice_request(data):
+    return {
+        "channel": str(data.get("canal") or ""),
+        "usage": str(data.get("uso") or ""),
+        "socio_ids": _notice_ids(data.get("socios")),
+        "cuota_ids": _notice_ids(data.get("cuotas")),
+        "text": str(data.get("texto") or ""),
+        "subject": str(data.get("asunto") or ""),
+    }
+
+
+def _public_recipient(recipient):
+    return {key: value for key, value in recipient.items() if key not in ("envio", "parametros")}
+
+
+@extend_schema(tags=["Comunicaciones / Avisos"], summary="Tipos de aviso y si se pueden enviar por cada medio")
+@api_view(["GET"])
+def notice_types(request):
+    from .models import TipoAviso
+    from .notices import notice_availability
+
+    return Response([
+        {
+            "uso": usage,
+            "nombre": label,
+            "categoria": NOTICE_CATEGORIES.get(usage, "UTILITY"),
+            "canales": notice_availability(usage),
+        }
+        for usage, label in TipoAviso.choices
+    ])
+
+
+@extend_schema(tags=["Comunicaciones / Avisos"], summary="Vista previa de un aviso: ejemplo, destinatarios y excluidos")
+@api_view(["POST"])
+def notice_preview(request):
+    from whatsapp.notices import NoticeError
+
+    from .models import TipoAviso
+    from .notices import notice_availability, prepare_notice
+
+    try:
+        data = _notice_request(request.data)
+        recipients, excluded = prepare_notice(
+            data["channel"], data["usage"], data["socio_ids"], data["cuota_ids"], data["text"], data["subject"]
+        )
+    except NoticeError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    public = [_public_recipient(recipient) for recipient in recipients]
+    return Response({
+        "canal": data["channel"],
+        "uso": data["usage"],
+        "uso_display": TipoAviso(data["usage"]).label,
+        "no_disponible": notice_availability(data["usage"]).get(data["channel"], ""),
+        "ejemplo": public[0] if public else None,
+        "destinatarios": public,
+        "excluidos": excluded,
+    })
+
+
+@extend_schema(tags=["Comunicaciones / Avisos"], summary="Envía un aviso por email o WhatsApp")
+@api_view(["POST"])
+def notice_send(request):
+    from whatsapp.notices import NoticeError
+
+    from .notices import send_notice
+
+    user = request.user if request.user.is_authenticated else None
+    try:
+        data = _notice_request(request.data)
+        notificacion, recipients, excluded = send_notice(
+            data["channel"], data["usage"], data["socio_ids"], data["cuota_ids"], user, data["text"], data["subject"]
+        )
+    except NoticeError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(
+        {"id": notificacion.pk, "enviados": len(recipients), "excluidos": len(excluded)},
+        status=status.HTTP_201_CREATED,
+    )

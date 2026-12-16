@@ -183,12 +183,83 @@ def pending_documents_message(delivery):
     return OutgoingMessage(usage=UsoPlantilla.DOCUMENTACION_PENDIENTE, params=[member, detail, link], text=text)
 
 
+def documents_in_state(persona, state):
+    from documental.services import persona_pending_documents
+
+    return [document for document in persona_pending_documents(persona) if document["estado"] == state]
+
+
+def documents_detail(documents, expired):
+    return ", ".join(
+        document_detail(document["tipo_documento_nombre"], f"{document['fecha_vencimiento']:%d/%m/%Y}", expired)
+        for document in documents
+    )
+
+
+def documents_state_message(delivery, expired):
+    from documental.services import POR_VENCER, VENCIDO
+
+    documents = documents_in_state(delivery.socio.persona, VENCIDO if expired else POR_VENCER)
+    if not documents:
+        raise NoticeUnavailable("No tiene documentación vencida" if expired else "No tiene documentación por vencer")
+    member = member_name(delivery)
+    detail = documents_detail(documents, expired)
+    link = club_contact_link()
+    state = "vencida" if expired else "por vencer"
+    text = document_text("notificarte", member, f"tiene la siguiente documentación {state}:\n*{detail}*", link)
+    usage = UsoPlantilla.DOCUMENTACION_VENCIDA if expired else UsoPlantilla.DOCUMENTACION_POR_VENCER
+    return OutgoingMessage(usage=usage, params=[member, detail, link], text=text)
+
+
+def expiring_documents_message(delivery):
+    return documents_state_message(delivery, expired=False)
+
+
+def expired_documents_message(delivery):
+    return documents_state_message(delivery, expired=True)
+
+
+ANNOUNCEMENT_HEADER = "Novedades:"
+
+
+def single_line(text):
+    return " ".join(str(text or "").split())
+
+
+def announcement_message(delivery):
+    text = str((delivery.datos_whatsapp or {}).get("texto") or "").strip()
+    if not text:
+        raise NoticeUnavailable("Falta el texto del comunicado")
+    return OutgoingMessage(
+        usage=UsoPlantilla.COMUNICADO,
+        params=[single_line(text)],
+        text=f"*{ANNOUNCEMENT_HEADER}*\n\n{text}\n\n_{club_display_name()}_",
+    )
+
+
 USAGE_BUILDERS = {
     UsoPlantilla.RECORDATORIO_CUOTA: due_reminder_message,
     UsoPlantilla.CUOTAS_VENCIDAS: overdue_message,
     UsoPlantilla.DEUDA: debt_message,
     UsoPlantilla.DOCUMENTACION_PENDIENTE: pending_documents_message,
+    UsoPlantilla.DOCUMENTACION_POR_VENCER: expiring_documents_message,
+    UsoPlantilla.DOCUMENTACION_VENCIDA: expired_documents_message,
+    UsoPlantilla.COMUNICADO: announcement_message,
 }
+
+PARAM_NAMES = {
+    UsoPlantilla.RECORDATORIO_CUOTA: ("socio", "periodo", "vencimiento"),
+    UsoPlantilla.CUOTAS_VENCIDAS: ("socio", "cantidad", "monto", "enlace"),
+    UsoPlantilla.DEUDA: ("socio", "monto", "enlace"),
+    UsoPlantilla.DOCUMENTACION_PENDIENTE: ("socio", "detalle", "enlace"),
+    UsoPlantilla.DOCUMENTACION_POR_VENCER: ("socio", "detalle", "enlace"),
+    UsoPlantilla.DOCUMENTACION_VENCIDA: ("socio", "detalle", "enlace"),
+    UsoPlantilla.COMUNICADO: ("texto",),
+}
+
+
+def named_values(message):
+    return dict(zip(PARAM_NAMES.get(message.usage, ()), message.params))
 
 
 MESSAGE_BUILDERS = {
