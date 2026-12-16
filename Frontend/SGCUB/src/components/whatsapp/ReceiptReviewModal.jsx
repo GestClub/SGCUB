@@ -49,7 +49,7 @@ function Observations({ items }) {
       <p className="text-sm font-semibold text-on-surface">Observaciones del remitente</p>
       <ul className="flex flex-col gap-1.5">
         {items.map((text, index) => (
-          <li key={index} className="whitespace-pre-line rounded-lg border-l-4 border-primary/50 bg-surface-container-low px-3 py-2 text-sm text-on-surface">
+          <li key={index} className="whitespace-pre-line rounded-lg border border-outline-variant/30 bg-surface-container-low px-3 py-2 text-sm text-on-surface">
             {text}
           </li>
         ))}
