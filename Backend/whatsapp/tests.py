@@ -896,7 +896,7 @@ class InboundReceiptTest(TestCase):
         self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
         self.assertTrue(receipt.archivo.name)
         self.assertEqual(len(receipt.hash_archivo), 64)
-        self.assertIn("No encontramos un socio que coincida: elegilo a mano", receipt.advertencias)
+        self.assertEqual(receipt.advertencias, [])
         self.assertEqual(self.replies(), ["¡Gracias! Recibimos tu comprobante por $1.500,00. Una vez validado, te enviaremos el recibo a tu correo electrónico."])
 
     def test_without_reader_the_receipt_waits_for_manual_review(self):
@@ -910,7 +910,7 @@ class InboundReceiptTest(TestCase):
         self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
         self.assertEqual((receipt.proveedor_lectura, receipt.monto), ("manual", None))
         self.assertTrue(receipt.archivo.name)
-        self.assertEqual(receipt.advertencias, [MANUAL_WARNING, "No encontramos un socio que coincida: elegilo a mano"])
+        self.assertEqual(receipt.advertencias, [MANUAL_WARNING])
         self.assertEqual(self.replies(), ["¡Gracias! Recibimos tu comprobante. Una vez validado, te enviaremos el recibo a tu correo electrónico."])
 
     def test_reply_without_amount_drops_the_amount_fragment(self):
@@ -970,6 +970,31 @@ class InboundReceiptTest(TestCase):
         self.assertIsNone(second)
         self.assertEqual(len(self.replies()), 1)
         self.assertIn("exclusivo para recibir comprobantes", self.replies()[0])
+
+    def test_texts_sent_around_the_receipt_become_observations(self):
+        from datetime import timedelta
+
+        from .inbound import nearby_texts
+
+        receipt = self.process(self.inbound())
+        sent_at = receipt.mensaje.creado_en
+        before = self.inbound("text", text="Es la cuota de Tomás")
+        after = self.inbound("text", text="y la de Juli")
+        late = self.inbound("text", text="Otra consulta")
+        MensajeWhatsApp.objects.filter(pk=before.pk).update(creado_en=sent_at - timedelta(minutes=1))
+        MensajeWhatsApp.objects.filter(pk=after.pk).update(creado_en=sent_at + timedelta(minutes=2))
+        MensajeWhatsApp.objects.filter(pk=late.pk).update(creado_en=sent_at + timedelta(minutes=3))
+        receipt.mensaje.contenido["image"]["caption"] = "Pago de diciembre"
+        receipt.mensaje.save(update_fields=["contenido"])
+
+        self.assertEqual(nearby_texts(receipt.mensaje), ["Pago de diciembre", "Es la cuota de Tomás", "y la de Juli"])
+
+    def test_a_text_right_after_a_receipt_gets_no_default_answer(self):
+        self.process(self.inbound())
+        replies = len(self.replies())
+
+        self.assertIsNone(self.process(self.inbound("text", text="Es la cuota de Tomás")))
+        self.assertEqual(len(self.replies()), replies)
 
     def test_reader_errors_keep_the_receipt_to_retry(self):
         from .models import EstadoComprobanteTransferencia

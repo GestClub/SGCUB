@@ -21,10 +21,11 @@ class Suggestions:
     def __init__(self):
         self.items = {}
 
-    def add(self, socio_id, score, reason):
+    def add(self, socio_id, score, reason, by_phone=False):
         if not socio_id:
             return
-        item = self.items.setdefault(socio_id, {"score": 0, "reasons": []})
+        item = self.items.setdefault(socio_id, {"score": 0, "reasons": [], "by_phone": False})
+        item["by_phone"] = item["by_phone"] or by_phone
         if reason not in item["reasons"]:
             item["score"] += score
             item["reasons"].append(reason)
@@ -47,11 +48,12 @@ def own_socio_id(persona):
     return Socio.objects.filter(persona=persona).values_list("socio_id", flat=True).first()
 
 
-def add_persona_matches(suggestions, personas, own_score, family_score, own_reason, family_reason):
+def add_persona_matches(suggestions, personas, own_score, family_score, own_reason, family_reason, by_phone=False):
     for persona in personas:
-        suggestions.add(own_socio_id(persona), own_score, own_reason)
+        suggestions.add(own_socio_id(persona), own_score, own_reason, by_phone)
         for socio_id in family_socio_ids(persona):
-            suggestions.add(socio_id, family_score, family_reason.format(nombre=f"{persona.nombre} {persona.apellido}".strip()))
+            name = f"{persona.nombre} {persona.apellido}".strip()
+            suggestions.add(socio_id, family_score, family_reason.format(nombre=name), by_phone)
 
 
 def document_from_cuit(cuit):
@@ -63,8 +65,8 @@ def previous_payer_socio_ids(bsuid):
     if not bsuid:
         return []
     return (
-        ComprobanteTransferencia.objects.filter(bsuid=bsuid, estado=EstadoComprobanteTransferencia.APROBADO, pago__isnull=False)
-        .values_list("pago__movimiento__cuenta_corriente__socio_id", flat=True)
+        ComprobanteTransferencia.objects.filter(bsuid=bsuid, estado=EstadoComprobanteTransferencia.APROBADO, pagos__isnull=False)
+        .values_list("pagos__movimiento__cuenta_corriente__socio_id", flat=True)
         .distinct()
     )
 
@@ -90,24 +92,12 @@ def unpaid_cuotas(socio_id):
     ]
 
 
-def cuotas_to_cover(socio_id, amount):
-    if amount is None:
-        return []
-    selected, covered = [], Decimal("0.00")
-    for cuota in unpaid_cuotas(socio_id):
-        if covered >= amount:
-            break
-        selected.append(cuota)
-        covered += Decimal(cuota["pendiente"])
-    return selected
-
-
 def suggest_socios(phone="", bsuid="", receipt=None):
     suggestions = Suggestions()
     phone_personas = personas_with_phone(phone)
     add_persona_matches(
         suggestions, phone_personas, OWN_PHONE_SCORE, FAMILY_PHONE_SCORE,
-        "El teléfono es del socio", "El teléfono es de un familiar ({nombre})",
+        "El teléfono es del socio", "El teléfono es de un familiar ({nombre})", by_phone=True,
     )
     if not phone_personas:
         for socio_id in previous_payer_socio_ids(bsuid):
@@ -127,17 +117,54 @@ def suggest_socios(phone="", bsuid="", receipt=None):
                 suggestions.add(socio.pk, PAYER_NAME_SCORE, "El nombre del ordenante coincide")
     ranked = sorted(
         (socio_id for socio_id in suggestions.items if socio_id in socios),
-        key=lambda socio_id: (-suggestions.items[socio_id]["score"], socios[socio_id].persona.apellido),
-    )[:MAX_SUGGESTIONS]
-    amount = getattr(receipt, "amount", None)
+        key=lambda socio_id: (
+            not suggestions.items[socio_id]["by_phone"],
+            -suggestions.items[socio_id]["score"],
+            socios[socio_id].persona.apellido,
+        ),
+    )
+    phone_matches = [socio_id for socio_id in ranked if suggestions.items[socio_id]["by_phone"]]
+    others = [socio_id for socio_id in ranked if not suggestions.items[socio_id]["by_phone"]]
+    selected = phone_matches + others[: max(MAX_SUGGESTIONS - len(phone_matches), 0)]
     return [
         {
             "socio_id": socio_id,
-            "nombre": f"{socios[socio_id].persona.nombre} {socios[socio_id].persona.apellido}".strip(),
+            "nombre": socio_name(socios[socio_id]),
             "numero_socio": socios[socio_id].numero_socio,
             "puntaje": suggestions.items[socio_id]["score"],
             "motivos": suggestions.items[socio_id]["reasons"],
-            "cuotas": cuotas_to_cover(socio_id, amount),
+            "por_telefono": suggestions.items[socio_id]["by_phone"],
         }
-        for socio_id in ranked
+        for socio_id in selected
     ]
+
+
+def socio_name(socio):
+    return f"{socio.persona.nombre} {socio.persona.apellido}".strip()
+
+
+class AllocationError(ValueError):
+    pass
+
+
+def allocate_payment(socio_ids, amount):
+    socios = {socio.pk: socio for socio in Socio.objects.filter(pk__in=socio_ids).select_related("persona")}
+    missing = [socio_id for socio_id in socio_ids if socio_id not in socios]
+    if missing:
+        raise AllocationError("Uno de los socios elegidos no existe.")
+    parts = [{"socio_id": socio_id, "nombre": socio_name(socios[socio_id]), "monto": Decimal("0.00"), "cuotas": []} for socio_id in socio_ids]
+    queues = [unpaid_cuotas(socio_id) for socio_id in socio_ids]
+    remaining = amount
+    while remaining > 0 and any(queues):
+        for part, queue in zip(parts, queues):
+            if remaining <= 0 or not queue:
+                continue
+            cuota = queue.pop(0)
+            pending = Decimal(cuota["pendiente"])
+            applied = min(pending, remaining)
+            part["cuotas"].append({**cuota, "aplicado": str(applied), "completa": applied == pending})
+            part["monto"] += applied
+            remaining -= applied
+    for part in parts:
+        part["monto"] = str(part["monto"])
+    return {"socios": parts, "sobrante": str(remaining)}

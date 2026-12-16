@@ -6569,14 +6569,24 @@ class SuggestSociosTest(PagoTestBase):
 		from whatsapp.receipt_readers import ReceiptData
 		return ReceiptData(is_receipt=True, **values)
 
-	def test_phone_of_the_member_suggests_cuotas_from_the_oldest_until_covering_the_amount(self):
+	def test_phone_of_the_member_suggests_the_member(self):
 		from whatsapp.matching import suggest_socios
 
 		suggestions = suggest_socios("5492215551234", receipt=self.receipt(amount=Decimal("1500.00")))
 
 		self.assertEqual(suggestions[0]["socio_id"], self.socio.pk)
 		self.assertEqual(suggestions[0]["motivos"], ["El teléfono es del socio"])
-		self.assertEqual([cuota["periodo"] for cuota in suggestions[0]["cuotas"]], ["2026-08", "2026-09"])
+		self.assertTrue(suggestions[0]["por_telefono"])
+
+	def test_phone_matches_come_before_other_matches(self):
+		from whatsapp.matching import suggest_socios
+
+		suggestions = suggest_socios("5492215550001", receipt=self.receipt(payer_cuit="20567890123"))
+
+		self.assertEqual(
+			[(item["socio_id"], item["por_telefono"]) for item in suggestions],
+			[(self.minor_socio.pk, True), (self.socio.pk, False)],
+		)
 
 	def test_phone_of_a_relative_suggests_the_player(self):
 		from whatsapp.matching import suggest_socios
@@ -6614,8 +6624,22 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		)
 
 	def approve(self, **data):
-		payload = {"socio_id": self.socio.pk, "cuota_ids": [self.agosto.pk], "monto": "1000.00", **data}
+		payload = {"socio_ids": [self.socio.pk], "monto": "1000.00", "fecha_operacion": "2026-12-10", **data}
 		return self.client.post(reverse("whatsapp-comprobante-aprobar", args=[self.receipt.pk]), payload, format="json")
+
+	def reject(self, **data):
+		payload = {"motivo": "Ilegible", "monto": "1000.00", "fecha_operacion": "2026-12-10", **data}
+		return self.client.post(reverse("whatsapp-comprobante-rechazar", args=[self.receipt.pk]), payload, format="json")
+
+	def second_member(self, *amounts):
+		persona = Persona.objects.create(nombre="Ana", apellido="Paz", dni="56789013")
+		socio = Socio.objects.create(persona=persona)
+		cuenta = account_for(socio)
+		cuotas = [crear_cuota_con_cargo(cuenta, f"2026-{8 + index:02d}", amount) for index, amount in enumerate(amounts)]
+		return socio, cuotas
+
+	def allocation(self, socios, monto):
+		return self.client.get(reverse("whatsapp-comprobantes-imputacion"), {"socios": ",".join(str(pk) for pk in socios), "monto": monto})
 
 	def test_approval_registers_the_payment_and_audits_it(self):
 		from whatsapp.models import EstadoComprobanteTransferencia
@@ -6625,12 +6649,66 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(response.status_code, 200, response.data)
 		self.receipt.refresh_from_db()
 		self.agosto.refresh_from_db()
+		payment = self.receipt.pagos.get()
 		self.assertEqual(self.receipt.estado, EstadoComprobanteTransferencia.APROBADO)
-		self.assertEqual(self.receipt.numero_operacion, "OP10")
+		self.assertEqual((self.receipt.numero_operacion, self.receipt.fecha_operacion), ("OP10", date(2026, 12, 10)))
 		self.assertEqual(self.agosto.estado_cuota, EstadoCuotaChoices.PAGA)
-		self.assertEqual(response.data["recibo"]["numero"], Comprobante.objects.get(pago=self.receipt.pago).numero)
-		self.assertTrue(ItemPago.objects.filter(pago=self.receipt.pago, medio_de_pago="Transferencia").exists())
+		self.assertEqual([item["numero"] for item in response.data["recibos"]], [Comprobante.objects.get(pago=payment).numero])
+		self.assertTrue(ItemPago.objects.filter(pago=payment, medio_de_pago="Transferencia").exists())
 		self.assertTrue(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_APROBADO, entidad_id=self.receipt.pk).exists())
+
+	def test_amount_and_date_are_required_but_the_operation_number_is_not(self):
+		self.assertEqual(self.approve(monto="").status_code, 400)
+		self.assertEqual(self.approve(fecha_operacion="").status_code, 400)
+		self.assertEqual(self.reject(monto="").status_code, 400)
+		self.assertEqual(self.reject(fecha_operacion="").status_code, 400)
+		self.assertEqual(self.approve(numero_operacion="").status_code, 200)
+
+	def test_one_and_a_half_cuotas_of_one_member(self):
+		data = self.allocation([self.socio.pk], "1500").data
+
+		cuotas = data["socios"][0]["cuotas"]
+		self.assertEqual(
+			[(cuota["periodo"], cuota["aplicado"], cuota["completa"]) for cuota in cuotas],
+			[("2026-08", "1000.00", True), ("2026-09", "500.00", False)],
+		)
+		self.assertEqual((data["socios"][0]["monto"], data["sobrante"]), ("1500.00", "0.00"))
+
+	def test_payment_for_two_members_alternates_their_oldest_cuotas(self):
+		other, _ = self.second_member("800.00", "800.00")
+
+		data = self.allocation([self.socio.pk, other.pk], "2500").data
+
+		self.assertEqual(
+			[[(cuota["periodo"], cuota["aplicado"]) for cuota in part["cuotas"]] for part in data["socios"]],
+			[[("2026-08", "1000.00"), ("2026-09", "700.00")], [("2026-08", "800.00")]],
+		)
+		self.assertEqual([part["monto"] for part in data["socios"]], ["1700.00", "800.00"])
+
+	def test_amount_above_the_debt_leaves_a_surplus(self):
+		data = self.allocation([self.socio.pk], "2300").data
+
+		self.assertEqual(data["sobrante"], "300.00")
+		response = self.approve(monto="2300.00")
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("supera la deuda", response.data["detail"])
+
+	def test_approval_for_two_members_registers_one_payment_each(self):
+		other, (other_cuota,) = self.second_member("800.00")
+
+		response = self.approve(socio_ids=[self.socio.pk, other.pk], monto="1300.00")
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.assertEqual(self.receipt.pagos.count(), 2)
+		self.assertEqual([item["socio"] for item in response.data["recibos"]], ["Juan Paz", "Ana Paz"])
+		self.assertEqual(self.aplicado(self.agosto), Decimal("1000.00"))
+		self.assertEqual(self.aplicado(other_cuota), Decimal("300.00"))
+
+	def test_the_same_member_cannot_be_chosen_twice(self):
+		response = self.approve(socio_ids=[self.socio.pk, self.socio.pk])
+
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("más de una vez", response.data["detail"])
 
 	def test_approved_receipt_is_sent_only_by_email(self):
 		from unittest.mock import patch
@@ -6651,7 +6729,7 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 
 	def test_a_receipt_cannot_be_approved_twice(self):
 		self.assertEqual(self.approve().status_code, 200)
-		second = self.approve(cuota_ids=[self.septiembre.pk])
+		second = self.approve()
 
 		self.assertEqual(second.status_code, 400)
 		self.assertIn("ya fue aprobado", second.data["detail"])
@@ -6672,14 +6750,13 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		from whatsapp.approval import notify_receipt_rejection
 		from whatsapp.models import EstadoComprobanteTransferencia
 
-		url = reverse("whatsapp-comprobante-rechazar", args=[self.receipt.pk])
-		self.assertEqual(self.client.post(url, {"motivo": " "}, format="json").status_code, 400)
+		self.assertEqual(self.reject(motivo=" ").status_code, 400)
 		config = ConfiguracionGeneral.load()
 		config.notificar_rechazo_comprobante = True
 		config.save()
 		with patch("django_q.tasks.async_task") as async_task:
 			with self.captureOnCommitCallbacks(execute=True):
-				response = self.client.post(url, {"motivo": "El monto no coincide"}, format="json")
+				response = self.reject(motivo="El monto no coincide")
 
 		self.assertEqual(response.data["estado"], EstadoComprobanteTransferencia.RECHAZADO)
 		async_task.assert_called_once_with("whatsapp.tasks.notify_receipt_rejection", self.receipt.pk)
@@ -6695,7 +6772,7 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 
 		with patch("django_q.tasks.async_task") as async_task:
 			with self.captureOnCommitCallbacks(execute=True):
-				self.client.post(reverse("whatsapp-comprobante-rechazar", args=[self.receipt.pk]), {"motivo": "Ilegible"}, format="json")
+				self.reject()
 		async_task.assert_not_called()
 
 	def test_list_count_and_file(self):
@@ -6716,17 +6793,9 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		rows = self.client.get(reverse("whatsapp-comprobantes"), {"estado": "PENDIENTE_APROBACION"}).data
 		self.assertEqual((rows[0]["id"], rows[0]["nombre_perfil"], rows[0]["tiene_archivo"]), (self.receipt.pk, "Juan", True))
 
-	def test_unpaid_cuotas_of_any_member_with_the_ones_covering_the_amount(self):
-		data = self.client.get(reverse("whatsapp-comprobantes-cuotas"), {"socio": self.socio.pk, "monto": "1000"}).data
-
-		self.assertEqual([cuota["periodo"] for cuota in data["cuotas"]], ["2026-08", "2026-09"])
-		self.assertEqual(data["sugeridas"], [self.agosto.pk])
-
-	def test_without_amount_no_cuota_is_preselected(self):
-		data = self.client.get(reverse("whatsapp-comprobantes-cuotas"), {"socio": self.socio.pk}).data
-
-		self.assertEqual(len(data["cuotas"]), 2)
-		self.assertEqual(data["sugeridas"], [])
+	def test_allocation_requires_members_and_amount(self):
+		self.assertEqual(self.allocation([self.socio.pk], "").status_code, 400)
+		self.assertEqual(self.allocation([], "1000").status_code, 400)
 
 	def test_an_operation_already_approved_for_the_same_amount_cannot_be_approved_again(self):
 		from whatsapp.models import ComprobanteTransferencia, EstadoComprobanteTransferencia

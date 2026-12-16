@@ -232,14 +232,20 @@ def receipt_file(request, pk):
     return FileResponse(receipt.archivo.open("rb"), content_type=receipt.tipo_mime or "application/octet-stream")
 
 
-class ApproveReceiptSerializer(serializers.Serializer):
-    socio_id = serializers.IntegerField(min_value=1)
-    cuota_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False)
+class OperationDataSerializer(serializers.Serializer):
     monto = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
+    fecha_operacion = serializers.DateField()
+    numero_operacion = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+
+
+class ApproveReceiptSerializer(OperationDataSerializer):
+    socio_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False)
     medio_de_pago = serializers.CharField(max_length=40, required=False, allow_blank=True, default="")
     observacion = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
-    fecha_operacion = serializers.DateField(required=False, allow_null=True)
-    numero_operacion = serializers.CharField(max_length=100, required=False, allow_blank=True)
+
+
+class RejectReceiptSerializer(OperationDataSerializer):
+    motivo = serializers.CharField(max_length=300, allow_blank=True)
 
 
 @extend_schema(tags=["WhatsApp"], summary="Aprueba un comprobante y registra el pago", request=ApproveReceiptSerializer)
@@ -253,44 +259,51 @@ def approve_receipt_view(request, pk):
     serializer = ApproveReceiptSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data
-    corrections = {field: data[field] for field in ("fecha_operacion", "numero_operacion") if field in data}
     user = request.user if request.user.is_authenticated else None
     try:
-        receipt, voucher = approve_receipt(
-            pk, data["socio_id"], data["cuota_ids"], data["monto"], data["medio_de_pago"], data["observacion"], user, corrections
+        receipt, _ = approve_receipt(
+            pk, data["socio_ids"], data["monto"], data["fecha_operacion"], data["numero_operacion"],
+            data["medio_de_pago"], data["observacion"], user,
         )
     except CuentaCorriente.DoesNotExist:
-        return Response({"detail": "El socio no tiene cuenta corriente."}, status=400)
+        return Response({"detail": "Uno de los socios no tiene cuenta corriente."}, status=400)
     except (ApprovalError, PagoInvalidoError, ComprobanteInvalidoError) as exc:
         return Response({"detail": str(exc)}, status=400)
     return Response(ComprobanteTransferenciaSerializer(_receipts().get(pk=receipt.pk)).data)
 
 
-@extend_schema(tags=["WhatsApp"], summary="Rechaza un comprobante recibido por WhatsApp")
+@extend_schema(tags=["WhatsApp"], summary="Rechaza un comprobante recibido por WhatsApp", request=RejectReceiptSerializer)
 @api_view(["POST"])
 def reject_receipt_view(request, pk):
     from .approval import ApprovalError, reject_receipt
 
+    serializer = RejectReceiptSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
     user = request.user if request.user.is_authenticated else None
     try:
-        receipt = reject_receipt(pk, request.data.get("motivo", ""), user)
+        receipt = reject_receipt(
+            pk, data["motivo"], data["monto"], data["fecha_operacion"], data["numero_operacion"], user
+        )
     except ApprovalError as exc:
         return Response({"detail": str(exc)}, status=400)
     return Response(ComprobanteTransferenciaSerializer(_receipts().get(pk=receipt.pk)).data)
 
 
-@extend_schema(tags=["WhatsApp"], summary="Cuotas impagas de un socio para imputar un comprobante")
+@extend_schema(tags=["WhatsApp"], summary="Cómo se imputaría un comprobante entre los socios elegidos")
 @api_view(["GET"])
-def receipt_cuotas(request):
-    from .matching import cuotas_to_cover, unpaid_cuotas
+def receipt_allocation(request):
+    from .matching import AllocationError, allocate_payment
     from .receipt_readers.base import parse_amount
 
     try:
-        socio_id = int(request.query_params.get("socio", ""))
+        socio_ids = [int(value) for value in request.query_params.get("socios", "").split(",") if value]
     except ValueError:
-        return Response({"detail": "Indicá el socio."}, status=400)
+        return Response({"detail": "Los socios deben ser números."}, status=400)
     amount = parse_amount(request.query_params.get("monto"))
-    return Response({
-        "cuotas": unpaid_cuotas(socio_id),
-        "sugeridas": [cuota["cuota_id"] for cuota in cuotas_to_cover(socio_id, amount)],
-    })
+    if not socio_ids or amount is None or amount <= 0:
+        return Response({"detail": "Indicá los socios y el monto."}, status=400)
+    try:
+        return Response(allocate_payment(socio_ids, amount))
+    except AllocationError as exc:
+        return Response({"detail": str(exc)}, status=400)

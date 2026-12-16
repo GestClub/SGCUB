@@ -1,7 +1,9 @@
 from rest_framework import serializers
 
 from comunicaciones.models import EnvioNotificacion
+from comunicaciones.services import full_name
 
+from .inbound import nearby_texts
 from .models import ComprobanteTransferencia, MensajeWhatsApp, PlantillaWhatsApp
 
 
@@ -103,7 +105,8 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
     nombre_perfil = serializers.SerializerMethodField()
     persona_nombre = serializers.SerializerMethodField()
     resuelto_por_nombre = serializers.SerializerMethodField()
-    recibo = serializers.SerializerMethodField()
+    recibos = serializers.SerializerMethodField()
+    observaciones = serializers.SerializerMethodField()
 
     class Meta:
         model = ComprobanteTransferencia
@@ -129,8 +132,8 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
             "socios_sugeridos",
             "advertencias",
             "duplicado_de",
-            "pago",
-            "recibo",
+            "recibos",
+            "observaciones",
             "resuelto_por_nombre",
             "resuelto_en",
             "motivo_rechazo",
@@ -153,10 +156,21 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
             return ""
         return f"{user.first_name} {user.last_name}".strip() or user.username
 
-    def get_recibo(self, receipt):
+    def get_recibos(self, receipt):
         from finanzas.models import Comprobante
 
-        if not receipt.pago_id:
-            return None
-        voucher = Comprobante.objects.filter(pago_id=receipt.pago_id).first()
-        return {"id": voucher.pk, "numero": voucher.numero} if voucher else None
+        vouchers = Comprobante.objects.filter(pago__in=receipt.pagos.all()).select_related(
+            "pago__movimiento__cuenta_corriente__socio__persona"
+        ).order_by("numero")
+        return [
+            {
+                "id": voucher.pk,
+                "numero": voucher.numero,
+                "socio": full_name(voucher.pago.movimiento.cuenta_corriente.socio.persona),
+                "monto": str(voucher.monto_total),
+            }
+            for voucher in vouchers
+        ]
+
+    def get_observaciones(self, receipt):
+        return nearby_texts(receipt.mensaje)

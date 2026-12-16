@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 
 from django.db import transaction
 from django.utils import timezone
@@ -7,8 +8,10 @@ from auditoria.models import AccionAuditoriaChoices, EntidadAuditoriaChoices, Mo
 from auditoria.services import AuditEntity, record_event
 from configuracion.models import ConfiguracionGeneral
 from finanzas.models import MedioPago
+from finanzas.pdf_utils import format_amount
 from finanzas.services import register_payment
 
+from .matching import AllocationError, allocate_payment
 from .models import ComprobanteTransferencia, EstadoComprobanteTransferencia, UsoPlantilla
 from .messages import plain_amount
 
@@ -64,47 +67,75 @@ def ensure_not_approved_before(receipt, amount):
         )
 
 
+def apply_operation_data(receipt, amount, operation_date, operation_number):
+    receipt.monto = amount
+    receipt.fecha_operacion = operation_date
+    receipt.numero_operacion = (operation_number or "").strip()
+
+
+def payment_parts(socio_ids, amount):
+    if len(set(socio_ids)) != len(socio_ids):
+        raise ApprovalError("Elegiste el mismo socio más de una vez.")
+    try:
+        allocation = allocate_payment(socio_ids, amount)
+    except AllocationError as exc:
+        raise ApprovalError(str(exc)) from exc
+    surplus = Decimal(allocation["sobrante"])
+    if surplus > 0:
+        raise ApprovalError(f"El monto supera la deuda de los socios elegidos por {format_amount(surplus)}.")
+    return [part for part in allocation["socios"] if Decimal(part["monto"]) > 0]
+
+
 @transaction.atomic
-def approve_receipt(receipt_id, socio_id, cuota_ids, amount, payment_method="", note="", user=None, corrections=None):
+def approve_receipt(
+    receipt_id, socio_ids, amount, operation_date, operation_number="", payment_method="", note="", user=None
+):
     receipt = lock_pending(receipt_id)
-    for field in ("fecha_operacion", "numero_operacion"):
-        if corrections and field in corrections:
-            setattr(receipt, field, corrections[field] or ("" if field == "numero_operacion" else None))
+    apply_operation_data(receipt, amount, operation_date, operation_number)
     ensure_not_approved_before(receipt, amount)
     payment_method = payment_method or default_payment_method()
     if not payment_method:
         raise ApprovalError("No hay un medio de pago de transferencia habilitado.")
     operation = f" (operación {receipt.numero_operacion})" if receipt.numero_operacion else ""
     note = (note or f"Transferencia recibida por WhatsApp{operation}")[:200]
-    payment, voucher = register_payment(
-        socio_id, cuota_ids, [{"medio_de_pago": payment_method, "monto": amount}], amount, note, user,
-        email_receipt_only=True,
-    )
-    receipt.pago = payment
-    receipt.monto = amount
+    vouchers = []
+    for part in payment_parts(socio_ids, amount):
+        part_amount = Decimal(part["monto"])
+        payment, voucher = register_payment(
+            part["socio_id"],
+            [cuota["cuota_id"] for cuota in part["cuotas"]],
+            [{"medio_de_pago": payment_method, "monto": part_amount}],
+            part_amount,
+            note,
+            user,
+            email_receipt_only=True,
+        )
+        receipt.pagos.add(payment)
+        vouchers.append(voucher)
+        record_event(
+            ModuloAuditoriaChoices.FINANZAS,
+            AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_APROBADO,
+            f"Comprobante de WhatsApp aprobado como recibo N° {voucher.numero:08d}",
+            entity=audit_entity(receipt),
+            socio=payment.movimiento.cuenta_corriente.socio,
+            amount=part_amount,
+            detail={"pago_id": payment.pk, "comprobante_id": voucher.pk, "telefono": receipt.telefono},
+            user=user,
+        )
     receipt.estado = EstadoComprobanteTransferencia.APROBADO
     receipt.resuelto_por = user
     receipt.resuelto_en = timezone.now()
     receipt.save()
-    record_event(
-        ModuloAuditoriaChoices.FINANZAS,
-        AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_APROBADO,
-        f"Comprobante de WhatsApp aprobado como recibo N° {voucher.numero:08d}",
-        entity=audit_entity(receipt),
-        socio=payment.movimiento.cuenta_corriente.socio,
-        amount=amount,
-        detail={"pago_id": payment.pk, "comprobante_id": voucher.pk, "telefono": receipt.telefono},
-        user=user,
-    )
-    return receipt, voucher
+    return receipt, vouchers
 
 
-def reject_receipt(receipt_id, reason, user=None):
+def reject_receipt(receipt_id, reason, amount, operation_date, operation_number="", user=None):
     reason = (reason or "").strip()
     if not reason:
         raise ApprovalError("Ingresá el motivo del rechazo.")
     with transaction.atomic():
         receipt = lock_pending(receipt_id)
+        apply_operation_data(receipt, amount, operation_date, operation_number)
         receipt.estado = EstadoComprobanteTransferencia.RECHAZADO
         receipt.motivo_rechazo = reason[:300]
         receipt.resuelto_por = user

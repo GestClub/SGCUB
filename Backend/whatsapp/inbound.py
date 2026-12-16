@@ -5,6 +5,7 @@ import re
 from datetime import timedelta
 
 from django.core.files.base import ContentFile
+from django.db.models import Q
 from django.utils import timezone
 
 from configuracion.models import ConfiguracionGeneral
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 RECEIPT_REPLY = "comprobante"
 NON_RECEIPT_REPLY = "no_comprobante"
 NON_RECEIPT_REPLY_INTERVAL = timedelta(hours=12)
+NEARBY_TEXT_WINDOW = timedelta(minutes=2)
 LOW_CONFIDENCE = 0.7
 IGNORED_TYPES = {"reaction", "system", "unsupported", "button", "interactive", "order"}
 DUPLICATE_REPLY = "Este comprobante ya fue recibido. No hace falta que lo envíes de nuevo."
@@ -88,6 +90,51 @@ def recently_replied(message, kind, now=None):
     ).exists()
 
 
+def same_sender(message):
+    key = phone_key(message.telefono)
+    if key:
+        return Q(telefono__endswith=key)
+    if message.bsuid:
+        return Q(bsuid=message.bsuid)
+    return None
+
+
+def message_text(message):
+    content = message.contenido or {}
+    if message.tipo == TipoMensaje.TEXT:
+        return str((content.get("text") or {}).get("body") or "").strip()
+    return str(media_of(message).get("caption") or "").strip()
+
+
+def nearby_texts(message):
+    texts = [message_text(message)]
+    sender = same_sender(message)
+    if sender is not None:
+        nearby = MensajeWhatsApp.objects.filter(
+            sender,
+            direccion=DireccionMensaje.ENTRANTE,
+            tipo=TipoMensaje.TEXT,
+            creado_en__gte=message.creado_en - NEARBY_TEXT_WINDOW,
+            creado_en__lte=message.creado_en + NEARBY_TEXT_WINDOW,
+        ).order_by("creado_en", "pk")
+        texts += [message_text(item) for item in nearby]
+    return [text for text in texts if text]
+
+
+def receipt_received_just_before(message):
+    sender = same_sender(message)
+    if sender is None:
+        return False
+    files = MensajeWhatsApp.objects.filter(
+        sender,
+        direccion=DireccionMensaje.ENTRANTE,
+        tipo__in=[TipoMensaje.IMAGE, TipoMensaje.DOCUMENT],
+        creado_en__gte=message.creado_en - NEARBY_TEXT_WINDOW,
+        creado_en__lte=message.creado_en,
+    )
+    return any(is_receipt_file(item) for item in files)
+
+
 def media_of(message):
     content = message.contenido or {}
     return content.get(content.get("type") or "") or {}
@@ -111,8 +158,6 @@ def receipt_warnings(receipt, configuration):
             warnings.append("La cuenta de destino no coincide con el CBU ni el alias del club")
     if receipt.confianza is not None and receipt.confianza < LOW_CONFIDENCE:
         warnings.append("La lectura tiene confianza baja: revisá los datos")
-    if not receipt.socios_sugeridos:
-        warnings.append("No encontramos un socio que coincida: elegilo a mano")
     return warnings
 
 
@@ -237,6 +282,8 @@ def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader):
 
 def answer_other_message(message, configuration, client):
     if recently_replied(message, NON_RECEIPT_REPLY):
+        return None
+    if message.tipo == TipoMensaje.TEXT and receipt_received_just_before(message):
         return None
     text = fill_reply(
         configuration.mensaje_respuesta_no_comprobante,

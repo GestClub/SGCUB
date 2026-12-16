@@ -163,7 +163,7 @@ class ComprobanteTransferencia(models.Model):
     socios_sugeridos = models.JSONField(default=list, blank=True)
     advertencias = models.JSONField(default=list, blank=True)
     duplicado_de = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="duplicados")
-    pago = models.ForeignKey("finanzas.Pago", on_delete=models.SET_NULL, null=True, blank=True, related_name="comprobantes_whatsapp")
+    pagos = models.ManyToManyField("finanzas.Pago", blank=True, related_name="comprobantes_whatsapp")
     resuelto_por = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="comprobantes_whatsapp_resueltos"
     )
