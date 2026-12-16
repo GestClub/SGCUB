@@ -30,7 +30,7 @@ from .models import (
 )
 from .messages import document_detail
 from .phones import find_persona_by_phone, outbound_wa_id, phone_key
-from .services import send_template_message, send_text_message, sync_templates
+from .services import send_template_message, send_text_message, sync_templates, visible_templates
 
 SECRET = "app-secret"
 VERIFY = "verify-token"
@@ -391,6 +391,18 @@ class SyncTemplatesTest(TestCase):
         self.assertEqual(existing.categoria_anterior, CategoriaPlantilla.UTILITY)
         old.refresh_from_db()
         self.assertEqual(old.estado, EstadoPlantilla.DISABLED)
+
+    def test_meta_sample_templates_are_hidden(self):
+        PlantillaWhatsApp.objects.create(nombre="hello_world", idioma="en_US", estado=EstadoPlantilla.APPROVED)
+        client = MagicMock()
+        client.list_templates.return_value = [
+            {"id": "1", "name": "hello_world", "language": "en_US", "status": "APPROVED", "category": "UTILITY"},
+            {"id": "2", "name": "jaspers_market_plain_text_v1", "language": "en_US", "status": "APPROVED", "category": "MARKETING"},
+            {"id": "3", "name": "aviso_deuda", "language": "es_AR", "status": "APPROVED", "category": "UTILITY"},
+        ]
+
+        self.assertEqual(sync_templates(client), {"sincronizadas": 1, "deshabilitadas": 0})
+        self.assertEqual(list(visible_templates().values_list("nombre", flat=True)), ["aviso_deuda"])
 
 
 class SendServiceTest(TestCase):

@@ -107,6 +107,21 @@ def is_service_window_open(phone="", bsuid="", now=None):
     ).exists()
 
 
+SAMPLE_TEMPLATE_NAME = "hello_world"
+SAMPLE_TEMPLATE_PREFIX = "jaspers"
+
+
+def is_sample_template(name):
+    name = str(name or "").lower()
+    return name == SAMPLE_TEMPLATE_NAME or SAMPLE_TEMPLATE_PREFIX in name
+
+
+def visible_templates():
+    return PlantillaWhatsApp.objects.exclude(
+        Q(nombre__iexact=SAMPLE_TEMPLATE_NAME) | Q(nombre__icontains=SAMPLE_TEMPLATE_PREFIX)
+    )
+
+
 def approved_template(usage):
     return (
         PlantillaWhatsApp.objects.filter(uso=usage, estado=EstadoPlantilla.APPROVED)
@@ -129,7 +144,7 @@ def sync_templates(client=None):
     for item in client.list_templates():
         name = item.get("name")
         language = item.get("language")
-        if not name or not language:
+        if not name or not language or is_sample_template(name):
             continue
         template, created = PlantillaWhatsApp.objects.get_or_create(
             nombre=name,
@@ -147,7 +162,7 @@ def sync_templates(client=None):
         template.sincronizada_en = now
         template.save()
         seen.add(template.pk)
-    missing = PlantillaWhatsApp.objects.exclude(pk__in=seen).exclude(estado=EstadoPlantilla.DISABLED)
+    missing = visible_templates().exclude(pk__in=seen).exclude(estado=EstadoPlantilla.DISABLED)
     removed = missing.update(estado=EstadoPlantilla.DISABLED, sincronizada_en=now)
     return {"sincronizadas": len(seen), "deshabilitadas": removed}
 

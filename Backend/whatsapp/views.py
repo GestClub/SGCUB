@@ -12,10 +12,10 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from .client import WhatsAppError
-from .models import CategoriaPlantilla, PlantillaWhatsApp, UsoPlantilla
+from .models import CategoriaPlantilla, UsoPlantilla
 from .notices import NoticeError, notices_enabled, prepare_notice, send_notice
 from .serializers import ComprobanteTransferenciaSerializer, EnvioWhatsAppSerializer, PlantillaWhatsAppSerializer
-from .services import approved_template, integration_status, sync_templates
+from .services import approved_template, integration_status, sync_templates, visible_templates
 from .webhook import handle_payload, verify_signature
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ def webhook(request):
 
 
 def _alerts():
-    recategorized = PlantillaWhatsApp.objects.filter(
+    recategorized = visible_templates().filter(
         categoria=CategoriaPlantilla.MARKETING,
         categoria_anterior=CategoriaPlantilla.UTILITY,
     )
@@ -73,7 +73,7 @@ def _alerts():
 def status_view(request):
     data = integration_status()
     data["habilitado_entorno"] = settings.WHATSAPP_ENABLED
-    data["plantillas"] = PlantillaWhatsAppSerializer(PlantillaWhatsApp.objects.all(), many=True).data
+    data["plantillas"] = PlantillaWhatsAppSerializer(visible_templates(), many=True).data
     data["alertas"] = _alerts()
     return Response(data)
 
@@ -81,7 +81,7 @@ def status_view(request):
 @extend_schema(tags=["WhatsApp"], summary="Listado de plantillas de WhatsApp")
 @api_view(["GET"])
 def template_list(request):
-    queryset = PlantillaWhatsApp.objects.all()
+    queryset = visible_templates()
     usage = request.query_params.get("uso")
     if usage:
         queryset = queryset.filter(uso=usage)
@@ -94,7 +94,7 @@ def template_list(request):
 @extend_schema(tags=["WhatsApp"], summary="Asigna el uso de una plantilla")
 @api_view(["PATCH"])
 def template_detail(request, pk):
-    template = get_object_or_404(PlantillaWhatsApp, pk=pk)
+    template = get_object_or_404(visible_templates(), pk=pk)
     serializer = PlantillaWhatsAppSerializer(template, data=request.data, partial=True)
     serializer.is_valid(raise_exception=True)
     serializer.save()
