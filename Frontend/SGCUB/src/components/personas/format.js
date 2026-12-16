@@ -45,6 +45,17 @@ export const formatPhone = (phone) => {
 }
 
 // '+54 9 2216 75-5822', the same as format_phone in the backend receipts
+const THREE_DIGIT_AREA_CODES = new Set([
+  '220', '221', '223', '230', '236', '237', '249', '260', '261', '263', '264', '266', '280', '291', '297', '298', '299',
+  '336', '341', '342', '343', '345', '348', '351', '353', '358', '362', '364', '370', '376', '379', '380', '381', '383',
+  '385', '387', '388',
+])
+
+const areaCodeLength = (digits) => {
+  if (digits.startsWith('11')) return 2
+  return THREE_DIGIT_AREA_CODES.has(digits.slice(0, 3)) ? 3 : 4
+}
+
 export const formatReceiptPhone = (phone) => {
   const text = String(phone ?? '').trim()
   let digits = text.replace(/\D/g, '')
@@ -57,7 +68,9 @@ export const formatReceiptPhone = (phone) => {
   }
   if (digits.startsWith('0')) digits = digits.slice(1)
   if (digits.length !== 10) return text
-  return `+54 ${mobile ? '9 ' : ''}${digits.slice(0, 4)} ${digits.slice(4, 6)}-${digits.slice(6)}`
+  const area = digits.slice(0, areaCodeLength(digits))
+  const local = digits.slice(area.length)
+  return `+54 ${mobile ? '9 ' : ''}${area} ${local.slice(0, -4)}-${local.slice(-4)}`
 }
 
 export const formatNumber =(number) => (number ? `#${String(number).padStart(4, '0')}` : '—')
