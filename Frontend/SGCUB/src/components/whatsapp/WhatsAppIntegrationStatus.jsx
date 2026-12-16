@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { SMALL_BUTTON_CLASSES } from '../configuracion/settingsForm'
 import { Notice } from '../configuracion/settingsParts'
 
@@ -36,6 +37,7 @@ function StatusItem({ label, children }) {
 
 export default function WhatsAppIntegrationStatus({ whatsapp }) {
   const { status, isLoading, isSyncing, error, reload, syncTemplates } = whatsapp
+  const [showTemplates, setShowTemplates] = useState(false)
 
   if (isLoading && !status) {
     return <p className="text-sm text-on-surface-variant">Consultando el estado de WhatsApp...</p>
@@ -92,9 +94,19 @@ export default function WhatsAppIntegrationStatus({ whatsapp }) {
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-sm font-semibold text-on-surface">
+          <button
+            type="button"
+            onClick={() => setShowTemplates((open) => !open)}
+            disabled={templates.length === 0}
+            aria-expanded={showTemplates}
+            aria-controls="whatsapp-templates"
+            className="flex items-center gap-1 rounded-md text-sm font-semibold text-on-surface cursor-pointer hover:text-primary disabled:cursor-default disabled:hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+          >
+            {templates.length > 0 && (
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">{showTemplates ? 'expand_less' : 'expand_more'}</span>
+            )}
             Plantillas aprobadas: {approved} de {templates.length}
-          </span>
+          </button>
           <div className="flex items-center gap-2">
             <button type="button" className={SMALL_BUTTON_CLASSES.secondary} onClick={reload} disabled={isLoading}>
               <span className="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>
@@ -106,8 +118,8 @@ export default function WhatsAppIntegrationStatus({ whatsapp }) {
             </button>
           </div>
         </div>
-        {templates.length > 0 && (
-          <ul className="flex flex-col divide-y divide-outline-variant/20 rounded-lg border border-outline-variant/30">
+        {showTemplates && templates.length > 0 && (
+          <ul id="whatsapp-templates" className="flex flex-col divide-y divide-outline-variant/20 rounded-lg border border-outline-variant/30">
             {templates.map((template) => (
               <li key={template.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
                 <span className="min-w-0">
