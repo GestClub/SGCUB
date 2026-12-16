@@ -64,7 +64,90 @@ EMAIL_TEMPLATE_VARIABLES = {
     TipoAviso.COMUNICADO: ("nombre", "socio", "club", "texto"),
 }
 
+VARIABLE_HELP = {
+    "nombre": "Quien lee el email: el socio o, si es menor, el familiar que recibe las notificaciones",
+    "socio": "Nombre y apellido del socio o jugador",
+    "club": "Nombre del club",
+    "periodo": "Período de la cuota",
+    "vencimiento": "Fecha de vencimiento de la cuota",
+    "cantidad": "Cantidad de cuotas vencidas",
+    "monto": "Monto adeudado, sin el signo $",
+    "detalle": "Documentos con su estado y vencimiento",
+    "enlace": "Enlace al WhatsApp del club",
+    "texto": "Texto que se escribe al enviar el comunicado",
+}
+REQUIRED_VARIABLES = {TipoAviso.COMUNICADO: ("texto",)}
+BODY_MAX_LENGTH = 3000
 SUBJECT_MAX_LENGTH = 150
+
+
+class EmailTemplateError(ValueError):
+    def __init__(self, errors):
+        super().__init__("; ".join(errors.values()))
+        self.errors = errors
+
+
+def template_variables(usage):
+    return [{"token": f"{{{name}}}", "ayuda": VARIABLE_HELP[name]} for name in EMAIL_TEMPLATE_VARIABLES[usage]]
+
+
+def unknown_template_variables(usage, text):
+    from .services import VARIABLE_PATTERN
+
+    return sorted({name for name in VARIABLE_PATTERN.findall(text or "") if name not in EMAIL_TEMPLATE_VARIABLES[usage]})
+
+
+def validate_email_template(usage, subject, body):
+    errors = {}
+    subject, body = str(subject or "").strip(), str(body or "").strip()
+    if not subject:
+        errors["asunto"] = "Ingresá el asunto."
+    elif len(subject) > SUBJECT_MAX_LENGTH:
+        errors["asunto"] = f"El asunto no puede superar los {SUBJECT_MAX_LENGTH} caracteres."
+    if not body:
+        errors["cuerpo"] = "Ingresá el texto del email."
+    elif len(body) > BODY_MAX_LENGTH:
+        errors["cuerpo"] = f"El texto no puede superar los {BODY_MAX_LENGTH} caracteres."
+    for field, text in (("asunto", subject), ("cuerpo", body)):
+        unknown = unknown_template_variables(usage, text)
+        if unknown and field not in errors:
+            names = ", ".join(f"{{{name}}}" for name in unknown)
+            errors[field] = f"Este aviso no tiene las variables {names}."
+    missing = [name for name in REQUIRED_VARIABLES.get(usage, ()) if f"{{{name}}}" not in body]
+    if missing and "cuerpo" not in errors:
+        errors["cuerpo"] = f"El texto tiene que incluir {', '.join(f'{{{name}}}' for name in missing)}."
+    if errors:
+        raise EmailTemplateError(errors)
+    return subject, body
+
+
+def serialize_email_template(template):
+    subject, body = DEFAULT_EMAIL_TEMPLATES[template.uso]
+    return {
+        "uso": template.uso,
+        "nombre": template.get_uso_display(),
+        "asunto": template.asunto,
+        "cuerpo": template.cuerpo,
+        "variables": template_variables(template.uso),
+        "original": {"asunto": subject, "cuerpo": body},
+        "actualizada_en": template.actualizada_en,
+    }
+
+
+def update_email_template(usage, subject, body, user=None):
+    from configuracion.services import Seccion, record_change
+
+    subject, body = validate_email_template(usage, subject, body)
+    template = email_template(usage)
+    label = f"Plantilla de email «{template.get_uso_display()}»"
+    with transaction.atomic():
+        if subject != template.asunto:
+            record_change(Seccion.COMUNICACIONES, f"{label}: asunto", template.asunto, subject, user)
+        if body != template.cuerpo:
+            record_change(Seccion.COMUNICACIONES, f"{label}: texto", template.cuerpo, body, user)
+        template.asunto, template.cuerpo = subject, body
+        template.save()
+    return template
 
 
 def email_template(usage):

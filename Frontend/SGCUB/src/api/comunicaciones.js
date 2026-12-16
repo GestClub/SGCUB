@@ -51,3 +51,13 @@ export const postVistaPreviaMail = async ({ asunto, contenido, socio = null }) =
   const response = await api.post(`${comunicacionesEndpoint}vista-previa/`, { asunto, contenido, socio })
   return response.data
 }
+
+export const getPlantillasEmail = async () => {
+  const response = await api.get(`${comunicacionesEndpoint}plantillas-email/`)
+  return response.data
+}
+
+export const updatePlantillaEmail = async (uso, payload) => {
+  const response = await api.patch(`${comunicacionesEndpoint}plantillas-email/${uso}/`, payload)
+  return response.data
+}

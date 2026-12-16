@@ -3,6 +3,7 @@ import { Modal, Text } from '@mantine/core'
 import { IntegerInput } from './formattedInputs'
 import { BUTTON_CLASSES, SMALL_BUTTON_CLASSES, compactInputClass } from './settingsForm'
 import { CompactField, CompactSelect, SettingsSection } from './settingsParts'
+import EmailTemplatesSettings from './EmailTemplatesSettings'
 import WhatsAppSettings from './WhatsAppSettings'
 import useWhatsAppStatus from '../../hooks/useWhatsAppStatus'
 
@@ -317,6 +318,8 @@ export default function CommunicationSettings({ config }) {
           Gmail permite hasta 500 emails por día. Los avisos masivos se reparten en varios días para no superar el límite, y la reserva garantiza que los comprobantes de pago salgan siempre.
         </p>
       </SettingsSection>
+
+      <EmailTemplatesSettings />
 
       <WhatsAppSettings form={form} errors={errors} setField={setField} whatsapp={whatsapp} />
 

@@ -6666,6 +6666,44 @@ class UnifiedNoticeTest(PagoTestBase):
 		self.assertEqual(self.preview(canal="MAIL", uso="OTRO", socios=[self.socio.pk]).status_code, 400)
 
 
+class EmailTemplateTest(PagoTestBase):
+	def edit(self, uso, **data):
+		return self.client.patch(reverse("comunicaciones-plantilla-email", args=[uso]), data, format="json")
+
+	def test_templates_are_listed_with_their_variables_and_original_text(self):
+		templates = {item["uso"]: item for item in self.client.get(reverse("comunicaciones-plantillas-email")).data}
+
+		self.assertEqual(len(templates), 7)
+		debt = templates["DEUDA"]
+		self.assertEqual(debt["asunto"], "Saldo pendiente de {socio}")
+		self.assertEqual(debt["original"]["asunto"], debt["asunto"])
+		self.assertEqual([item["token"] for item in debt["variables"]], ["{nombre}", "{socio}", "{club}", "{monto}", "{enlace}"])
+
+	def test_editing_a_template_saves_it_and_records_the_change(self):
+		response = self.edit("DEUDA", asunto="Deuda de {socio}", cuerpo="Hola {nombre}, debés ${monto}.")
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.assertEqual(response.data["asunto"], "Deuda de {socio}")
+		self.assertEqual(response.data["original"]["asunto"], "Saldo pendiente de {socio}")
+		changes = EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.CONFIGURACION_MODIFICADA)
+		self.assertEqual(changes.count(), 2)
+
+	def test_unknown_or_missing_variables_are_rejected(self):
+		response = self.edit("DEUDA", asunto="Aviso", cuerpo="Período {periodo}")
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("{periodo}", response.data["cuerpo"])
+
+		response = self.edit("COMUNICADO", asunto="Novedades", cuerpo="Hola {nombre}")
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("{texto}", response.data["cuerpo"])
+
+		response = self.edit("DEUDA", asunto=" ", cuerpo="")
+		self.assertEqual(set(response.data), {"asunto", "cuerpo"})
+
+	def test_unknown_template_returns_not_found(self):
+		self.assertEqual(self.edit("OTRO", asunto="a", cuerpo="b").status_code, 404)
+
+
 class NoticeRecipientsTest(PagoTestBase):
 	def setUp(self):
 		super().setUp()

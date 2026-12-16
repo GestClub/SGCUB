@@ -586,3 +586,27 @@ def notice_recipient_list(request):
         rows = [row for row in rows if row["periodo"] == period]
         data.update(periodos=periods, periodo=period)
     return Response({**data, "total": len(rows), "filas": rows})
+
+
+@extend_schema(tags=["Comunicaciones / Plantillas de email"], summary="Plantillas de email de los avisos")
+@api_view(["GET"])
+def email_template_list(request):
+    from .notices import email_templates, serialize_email_template
+
+    return Response([serialize_email_template(template) for template in email_templates()])
+
+
+@extend_schema(tags=["Comunicaciones / Plantillas de email"], summary="Edita el asunto y el texto de una plantilla de email")
+@api_view(["PATCH"])
+def email_template_detail(request, uso):
+    from .models import TipoAviso
+    from .notices import EmailTemplateError, serialize_email_template, update_email_template
+
+    if uso not in TipoAviso.values:
+        return Response({"detail": "La plantilla no existe."}, status=status.HTTP_404_NOT_FOUND)
+    user = request.user if request.user.is_authenticated else None
+    try:
+        template = update_email_template(uso, request.data.get("asunto"), request.data.get("cuerpo"), user)
+    except EmailTemplateError as exc:
+        return Response(exc.errors, status=status.HTTP_400_BAD_REQUEST)
+    return Response(serialize_email_template(template))
