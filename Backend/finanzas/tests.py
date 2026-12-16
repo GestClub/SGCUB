@@ -6661,6 +6661,38 @@ class UnifiedNoticeTest(PagoTestBase):
 		self.assertEqual(types["DEUDA"]["canales"]["MAIL"], "")
 		self.assertEqual(types["DEUDA"]["canales"]["WHATSAPP"], "WhatsApp no está habilitado.")
 
+	def approved_announcement(self):
+		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, PlantillaWhatsApp
+		return PlantillaWhatsApp.objects.create(
+			nombre="comunicado_general", idioma="es_AR", categoria=CategoriaPlantilla.MARKETING, estado=EstadoPlantilla.APPROVED,
+			uso="COMUNICADO", componentes=[
+				{"type": "HEADER", "format": "TEXT", "text": "Novedades:"},
+				{"type": "BODY", "text": "Hola! Te contamos que:\n\n{{1}}\n\nSaludos!"},
+				{"type": "FOOTER", "text": "Club Universitario de Berisso"},
+			],
+		)
+
+	def test_announcement_free_text_follows_the_approved_template(self):
+		self.approved_announcement()
+
+		example = self.preview(canal="WHATSAPP", uso="COMUNICADO", socios=[self.socio.pk], texto="Mañana no hay práctica.").data["ejemplo"]
+
+		self.assertEqual(
+			example["texto"],
+			"*Novedades:*\n\nHola! Te contamos que:\n\nMañana no hay práctica.\n\nSaludos!\n\n_Club Universitario de Berisso_",
+		)
+
+	def test_notice_types_include_the_message_models(self):
+		self.approved_announcement()
+
+		types = {item["uso"]: item for item in self.client.get(reverse("comunicaciones-avisos-tipos")).data}
+
+		self.assertEqual(types["COMUNICADO"]["modelos"]["WHATSAPP"], {
+			"encabezado": "Novedades:", "cuerpo": "Hola! Te contamos que:\n\n{texto}\n\nSaludos!", "pie": "Club Universitario de Berisso",
+		})
+		self.assertEqual(types["COMUNICADO"]["modelos"]["MAIL"], {"asunto": "Novedades", "cuerpo": "Hola {nombre}!\n\n{texto}"})
+		self.assertIsNone(types["DEUDA"]["modelos"]["WHATSAPP"])
+
 	def test_channel_and_type_must_be_valid(self):
 		self.assertEqual(self.preview(canal="FAX", uso="DEUDA", socios=[self.socio.pk]).status_code, 400)
 		self.assertEqual(self.preview(canal="MAIL", uso="OTRO", socios=[self.socio.pk]).status_code, 400)

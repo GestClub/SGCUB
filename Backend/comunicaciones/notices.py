@@ -248,6 +248,18 @@ def whatsapp_notices_available():
     return whatsapp_available()
 
 
+def notice_models(usage):
+    from whatsapp.messages import template_model
+    from whatsapp.services import approved_template
+
+    template = email_template(usage)
+    whatsapp_template = approved_template(usage)
+    return {
+        CanalNotificacion.MAIL: {"asunto": template.asunto, "cuerpo": template.cuerpo},
+        CanalNotificacion.WHATSAPP: template_model(whatsapp_template, usage) if whatsapp_template else None,
+    }
+
+
 def notice_availability(usage):
     from whatsapp.services import approved_template
 

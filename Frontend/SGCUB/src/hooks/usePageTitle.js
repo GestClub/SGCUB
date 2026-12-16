@@ -18,7 +18,7 @@ const TITLES = [
   ['/morosidad', 'Morosidad'],
   ['/becados', 'Becados'],
   ['/documental', 'Documentación'],
-  ['/comunicaciones/email/nuevo', 'Nuevo envío'],
+  ['/comunicaciones/nuevo-envio', 'Nuevo envío'],
   ['/comunicaciones/email', 'Email'],
   ['/comunicaciones/whatsapp', 'WhatsApp'],
   ['/comunicaciones', 'Comunicaciones'],

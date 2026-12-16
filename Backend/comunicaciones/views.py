@@ -498,7 +498,7 @@ def _public_recipient(recipient):
 @api_view(["GET"])
 def notice_types(request):
     from .models import TipoAviso
-    from .notices import notice_availability
+    from .notices import notice_availability, notice_models
 
     return Response([
         {
@@ -506,6 +506,7 @@ def notice_types(request):
             "nombre": label,
             "categoria": NOTICE_CATEGORIES.get(usage, "UTILITY"),
             "canales": notice_availability(usage),
+            "modelos": notice_models(usage),
         }
         for usage, label in TipoAviso.choices
     ])

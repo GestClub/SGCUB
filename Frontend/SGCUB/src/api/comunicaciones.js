@@ -61,3 +61,23 @@ export const updatePlantillaEmail = async (uso, payload) => {
   const response = await api.patch(`${comunicacionesEndpoint}plantillas-email/${uso}/`, payload)
   return response.data
 }
+
+export const getNoticeTypes = async () => {
+  const response = await api.get(`${comunicacionesEndpoint}avisos/tipos/`)
+  return response.data
+}
+
+export const getNoticeRecipients = async (params) => {
+  const response = await api.get(`${comunicacionesEndpoint}avisos/destinatarios/`, { params })
+  return response.data
+}
+
+export const previewNotice = async (payload) => {
+  const response = await api.post(`${comunicacionesEndpoint}avisos/vista-previa/`, payload)
+  return response.data
+}
+
+export const sendNotice = async (payload) => {
+  const response = await api.post(`${comunicacionesEndpoint}avisos/`, payload)
+  return response.data
+}

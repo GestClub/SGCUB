@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -220,20 +221,47 @@ def expired_documents_message(delivery):
 
 
 ANNOUNCEMENT_HEADER = "Novedades:"
+TEMPLATE_PARAM = re.compile(r"\{\{(\d+)\}\}")
 
 
 def single_line(text):
     return " ".join(str(text or "").split())
 
 
+def template_parts(template):
+    parts = {"encabezado": "", "cuerpo": "", "pie": ""}
+    keys = {"HEADER": "encabezado", "BODY": "cuerpo", "FOOTER": "pie"}
+    for component in (template.componentes if template else None) or []:
+        key = keys.get(str(component.get("type", "")).upper())
+        if key and component.get("text"):
+            parts[key] = component["text"]
+    return parts
+
+
+def fill_template_params(text, values):
+    return TEMPLATE_PARAM.sub(lambda match: values[int(match.group(1)) - 1] if int(match.group(1)) <= len(values) else match.group(0), text)
+
+
+def announcement_text(template, text):
+    parts = template_parts(template)
+    if not parts["cuerpo"]:
+        return f"*{ANNOUNCEMENT_HEADER}*\n\n{text}\n\n_{club_display_name()}_"
+    lines = [f"*{parts['encabezado']}*" if parts["encabezado"] else "", fill_template_params(parts["cuerpo"], [text])]
+    if parts["pie"]:
+        lines.append(f"_{parts['pie']}_")
+    return "\n\n".join(line for line in lines if line)
+
+
 def announcement_message(delivery):
+    from .services import approved_template
+
     text = str((delivery.datos_whatsapp or {}).get("texto") or "").strip()
     if not text:
         raise NoticeUnavailable("Falta el texto del comunicado")
     return OutgoingMessage(
         usage=UsoPlantilla.COMUNICADO,
         params=[single_line(text)],
-        text=f"*{ANNOUNCEMENT_HEADER}*\n\n{text}\n\n_{club_display_name()}_",
+        text=announcement_text(approved_template(UsoPlantilla.COMUNICADO), text),
     )
 
 
@@ -260,6 +288,12 @@ PARAM_NAMES = {
 
 def named_values(message):
     return dict(zip(PARAM_NAMES.get(message.usage, ()), message.params))
+
+
+def template_model(template, usage):
+    names = PARAM_NAMES.get(usage, ())
+    tokens = [f"{{{name}}}" for name in names]
+    return {key: fill_template_params(value, tokens) for key, value in template_parts(template).items()}
 
 
 MESSAGE_BUILDERS = {
