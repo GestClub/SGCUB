@@ -123,10 +123,18 @@ function SocioSelection({ suggestions, selected, onChange, multiple, onMultipleC
 
   const choose = (socio) => {
     if (isSelected(socio.socio_id)) {
-      onChange(selected.filter((item) => item.socio_id !== socio.socio_id))
+      const remaining = selected.filter((item) => item.socio_id !== socio.socio_id)
+      onChange(remaining)
+      if (remaining.length === 0 && phoneMatches.length === 0) setSearching(true)
       return
     }
     onChange(multiple ? [...selected, socio] : [socio])
+  }
+
+  const pick = (socio) => {
+    const option = { socio_id: socio.socio_id, nombre: `${socio.nombre} ${socio.apellido}`.trim() }
+    if (!isSelected(option.socio_id)) choose(option)
+    setSearching(false)
   }
 
   const toggleMultiple = (checked) => {
@@ -184,15 +192,14 @@ function SocioSelection({ suggestions, selected, onChange, multiple, onMultipleC
         </ul>
       )}
       {searching ? (
-        <SocioPicker
-          compact
-          includeInactive
-          onSelect={(socio) => {
-            const option = { socio_id: socio.socio_id, nombre: `${socio.nombre} ${socio.apellido}`.trim() }
-            if (!isSelected(option.socio_id)) choose(option)
-            if (phoneMatches.length > 0) setSearching(false)
-          }}
-        />
+        <div className="flex flex-col gap-1.5">
+          <SocioPicker compact includeInactive onSelect={pick} />
+          {selected.length > 0 && (
+            <button type="button" onClick={() => setSearching(false)} disabled={disabled} className="self-start text-sm font-semibold text-primary hover:underline cursor-pointer">
+              Cancelar búsqueda
+            </button>
+          )}
+        </div>
       ) : (
         <button type="button" onClick={() => setSearching(true)} disabled={disabled} className="self-start text-sm font-semibold text-primary hover:underline cursor-pointer">
           {multiple ? 'Agregar otro socio' : 'Buscar otro socio'}
