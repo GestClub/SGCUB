@@ -1322,7 +1322,7 @@ def discount_payment_items(cuotas, discount, socio, user):
 @transaction.atomic
 def register_payment(
     socio_id, cuota_ids, payment_methods, total, note="", user=None, late_fee_waiver=None, credit_note=None,
-    item_discount=None, validated_receipt=False,
+    item_discount=None, validated_receipt=False, notify_receipt=True,
 ):
     """Registers a payment of cuotas. `credit_note` refunds, in the same operation, the excess of a
     payment reverted to be charged again: {comprobante_id, monto, medio_de_pago, motivo, responsable}.
@@ -1377,7 +1377,8 @@ def register_payment(
             user,
             account=account,
         )
-    notify_payment_receipt(receipt, validated=validated_receipt)
+    if notify_receipt:
+        notify_payment_receipt(receipt, validated=validated_receipt)
     return payment, receipt
 
 

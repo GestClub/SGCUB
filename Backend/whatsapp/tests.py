@@ -747,6 +747,63 @@ class WhatsAppQueueTest(TestCase):
         self.client_mock.send_document.assert_called_once_with("5492215551234", "MEDIA", "recibo.pdf", "Hola Ana")
         self.assertIsNone(MensajeWhatsApp.objects.get(wamid="wamid.D").plantilla)
 
+    def chat_receipt(self):
+        from .queue import CHAT_RECEIPT_KEY
+
+        delivery = self.enqueue()
+        delivery.datos_whatsapp = {**delivery.datos_whatsapp, CHAT_RECEIPT_KEY: True}
+        delivery.save()
+        return delivery
+
+    def test_chat_receipt_goes_as_a_document_while_the_window_is_open(self):
+        from unittest.mock import patch
+
+        MensajeWhatsApp.objects.create(
+            wamid="wamid.IN", direccion=DireccionMensaje.ENTRANTE, telefono="5492215551234", estado=EstadoMensaje.RECIBIDO
+        )
+        delivery = self.chat_receipt()
+
+        with patch("whatsapp.queue.send_receipt_by_configured_channel") as fallback:
+            self.dispatch()
+
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.estado, EstadoNotificacion.ENVIADA)
+        self.client_mock.send_document.assert_called_once()
+        fallback.assert_not_called()
+
+    def test_chat_receipt_uses_the_configured_channel_when_the_window_closed(self):
+        from unittest.mock import patch
+
+        from .queue import WINDOW_CLOSED
+
+        delivery = self.chat_receipt()
+
+        with patch("whatsapp.queue.send_receipt_by_configured_channel") as fallback:
+            self.dispatch()
+
+        delivery.refresh_from_db()
+        self.assertEqual((delivery.estado, delivery.detalle_fallo), (EstadoNotificacion.CANCELADA, WINDOW_CLOSED))
+        self.client_mock.send_template.assert_not_called()
+        fallback.assert_called_once()
+
+    def test_chat_receipt_uses_the_configured_channel_when_sending_fails(self):
+        from unittest.mock import patch
+
+        from .client import WhatsAppError
+
+        MensajeWhatsApp.objects.create(
+            wamid="wamid.IN", direccion=DireccionMensaje.ENTRANTE, telefono="5492215551234", estado=EstadoMensaje.RECIBIDO
+        )
+        delivery = self.chat_receipt()
+        self.client_mock.send_document.side_effect = WhatsAppError("Rechazado", code="131051", status=400)
+
+        with patch("whatsapp.queue.send_receipt_by_configured_channel") as fallback:
+            self.dispatch()
+
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.estado, EstadoNotificacion.FALLIDA)
+        fallback.assert_called_once()
+
     def test_without_an_approved_template_it_fails_with_reason(self):
         self.template.estado = EstadoPlantilla.PENDING
         self.template.save()
@@ -1209,6 +1266,60 @@ class InboundReceiptTest(TestCase):
         message.refresh_from_db()
         self.assertIsNone(message.procesado_en)
         self.assertEqual(self.replies(), [])
+
+    def test_arrival_acknowledgement_is_marked(self):
+        receipt = self.process(self.inbound())
+
+        receipt.refresh_from_db()
+        self.assertIsNotNone(receipt.acuse_enviado_en)
+
+    def test_without_arrival_acknowledgement_it_is_sent_before_the_window_closes(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from .inbound import acknowledge_before_window_closes
+
+        configuration = enable_whatsapp(responder_al_recibir_comprobante=False)
+        receipt = self.process(self.inbound())
+        self.assertEqual(self.replies(), [])
+        sent_at = receipt.mensaje.creado_en
+
+        self.assertEqual(acknowledge_before_window_closes(configuration, self.client_api, sent_at + timedelta(hours=20)), 0)
+        self.assertEqual(acknowledge_before_window_closes(configuration, self.client_api, sent_at + timedelta(hours=23, minutes=40)), 1)
+        self.assertEqual(acknowledge_before_window_closes(configuration, self.client_api, sent_at + timedelta(hours=23, minutes=45)), 0)
+
+        self.assertEqual(len(self.replies()), 1)
+        self.assertIn("Recibimos tu comprobante", self.replies()[0])
+        self.assertLess(timezone.now() - sent_at, timedelta(hours=1))
+
+    def test_resolved_receipts_get_no_late_acknowledgement(self):
+        from datetime import timedelta
+
+        from .inbound import acknowledge_before_window_closes
+        from .models import ComprobanteTransferencia, EstadoComprobanteTransferencia
+
+        configuration = enable_whatsapp(responder_al_recibir_comprobante=False)
+        receipt = self.process(self.inbound())
+        ComprobanteTransferencia.objects.filter(pk=receipt.pk).update(estado=EstadoComprobanteTransferencia.APROBADO)
+
+        later = receipt.mensaje.creado_en + timedelta(hours=23, minutes=40)
+        self.assertEqual(acknowledge_before_window_closes(configuration, self.client_api, later), 0)
+        self.assertEqual(self.replies(), [])
+
+    def test_a_new_message_moves_the_late_acknowledgement(self):
+        from datetime import timedelta
+
+        from .inbound import acknowledge_before_window_closes
+
+        configuration = enable_whatsapp(responder_al_recibir_comprobante=False)
+        receipt = self.process(self.inbound())
+        later_message = self.inbound("text", text="¿Llegó?")
+        MensajeWhatsApp.objects.filter(pk=later_message.pk).update(creado_en=receipt.mensaje.creado_en + timedelta(hours=5))
+
+        at = receipt.mensaje.creado_en + timedelta(hours=23, minutes=40)
+        self.assertEqual(acknowledge_before_window_closes(configuration, self.client_api, at), 0)
+        self.assertEqual(acknowledge_before_window_closes(configuration, self.client_api, at + timedelta(hours=5)), 1)
 
     def test_messages_are_discarded_while_processing_is_disabled(self):
         from .inbound import process_inbound_groups

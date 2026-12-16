@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 DISPATCH_TASK = "whatsapp.tasks.dispatch_whatsapp_queue"
 DISPATCH_LOCK_KEY = 731_042_027
 BATCH_SIZE = 20
+CHAT_RECEIPT_KEY = "recibo_en_chat"
+WINDOW_CLOSED = "Se cerró la ventana de 24 horas: el recibo sale por el canal configurado"
 MAX_ATTEMPTS = 5
 RETRY_DELAY = timedelta(minutes=5)
 SENDING_WINDOW = timedelta(hours=24)
@@ -129,6 +131,47 @@ def enqueue_whatsapp_notification(
     return notificacion
 
 
+def enqueue_chat_receipt(voucher, phone, persona=None):
+    from comunicaciones.models import TipoNotificacion
+
+    notificacion = Notificacion.objects.create(
+        titulo=f"Comprobante de pago N° {voucher.numero:08d}",
+        contenido="Recibo de pago enviado por el chat de WhatsApp en el que llegó el comprobante.",
+        estado=EstadoNotificacion.PROGRAMADA,
+        origen=OrigenNotificacion.AUTOMATICA,
+        tipo=TipoNotificacion.COMPROBANTE_PAGO,
+    )
+    EnvioNotificacion.objects.create(
+        notificacion=notificacion,
+        socio=voucher.pago.movimiento.cuenta_corriente.socio,
+        canal=CanalNotificacion.WHATSAPP,
+        estado=EstadoNotificacion.PROGRAMADA,
+        prioridad=PrioridadEnvio.CRITICA,
+        comprobante=voucher,
+        datos_whatsapp={"telefono": phone, "persona_id": getattr(persona, "pk", None), CHAT_RECEIPT_KEY: True},
+    )
+    refresh_notification_state(notificacion.pk)
+    request_dispatch()
+    return notificacion
+
+
+def is_chat_receipt(delivery):
+    return bool((delivery.datos_whatsapp or {}).get(CHAT_RECEIPT_KEY))
+
+
+def send_receipt_by_configured_channel(delivery):
+    from finanzas.services import notify_payment_receipt
+
+    if delivery.comprobante_id:
+        notify_payment_receipt(delivery.comprobante, validated=True)
+
+
+def fail_delivery(delivery, detail):
+    mark_failed(delivery, detail)
+    if is_chat_receipt(delivery):
+        send_receipt_by_configured_channel(delivery)
+
+
 def business_initiated_recipients(now=None):
     now = now or timezone.now()
     return (
@@ -164,7 +207,7 @@ def schedule_retry(delivery, detail, now):
     attempts = delivery.intentos + 1
     if attempts >= MAX_ATTEMPTS:
         EnvioNotificacion.objects.filter(pk=delivery.pk).update(intentos=attempts)
-        mark_failed(delivery, f"Falló después de {attempts} intentos: {detail}")
+        fail_delivery(delivery, f"Falló después de {attempts} intentos: {detail}")
         return
     EnvioNotificacion.objects.filter(pk=delivery.pk).update(
         intentos=attempts,
@@ -194,6 +237,10 @@ def deliver(delivery, client, configuration, used):
         else:
             send_text_message(phone, message.text, **record_kwargs)
         return SENT
+    if is_chat_receipt(delivery):
+        mark_cancelled(delivery, WINDOW_CLOSED)
+        send_receipt_by_configured_channel(delivery)
+        return CANCELLED
     if not quota_available(delivery, configuration, used):
         return QUEUED
     template = approved_template(message.usage)
@@ -247,7 +294,7 @@ def dispatch_batch(client=None):
                 if str(exc.code or "") in RETRYABLE_CODES or (exc.status or 0) >= 500 or exc.code is None:
                     schedule_retry(delivery, exc.user_message, now)
                 else:
-                    mark_failed(delivery, exc.user_message)
+                    fail_delivery(delivery, exc.user_message)
                     summary["fallidos"] += 1
                 continue
             except Exception:

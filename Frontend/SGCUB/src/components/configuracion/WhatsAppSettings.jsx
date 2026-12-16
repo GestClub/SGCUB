@@ -11,13 +11,13 @@ export const DEFAULT_NON_RECEIPT_REPLY = 'Este número es exclusivo para recibir
 const REPLY_MESSAGES = {
   mensaje_respuesta_comprobante: {
     title: 'Respuesta al recibir un comprobante',
-    description: 'Se envía al terminar la espera antes de responder, una sola vez aunque lleguen varios comprobantes juntos. Si el monto todavía no se cargó, {monto} se quita del mensaje. {via_recibo} dice por dónde llega el recibo según el canal de los pagos validados; si está en "No enviar", se quita la oración que lo contiene. Es un mensaje de servicio: no usa plantilla y entra en el cupo gratuito.',
+    description: 'Se envía al terminar la espera antes de responder (o antes de que cierre la ventana de 24 horas, si no se responde apenas llega), una sola vez aunque lleguen varios comprobantes juntos. Si el monto todavía no se cargó, {monto} se quita del mensaje. {via_recibo} dice por dónde llega el recibo según el canal de los pagos validados; si está en "No enviar", se quita la oración que lo contiene. Es un mensaje de servicio: no usa plantilla y entra en los 1.000 mensajes de servicio gratis por mes.',
     defaultValue: DEFAULT_RECEIPT_REPLY,
     variables: ['{nombre}', '{monto}', '{via_recibo}', '{club}'],
   },
   mensaje_respuesta_no_comprobante: {
     title: 'Respuesta a mensajes que no son comprobantes',
-    description: 'Se envía como máximo una vez cada 12 horas a cada número, para cuidar el cupo gratuito.',
+    description: 'Se envía como máximo una vez cada 12 horas a cada número, para cuidar los 1.000 mensajes de servicio gratis por mes.',
     defaultValue: DEFAULT_NON_RECEIPT_REPLY,
     variables: ['{telefono_club}', '{email_club}', '{club}'],
   },
@@ -148,6 +148,22 @@ export default function WhatsAppSettings({ form, errors, setField, whatsapp }) {
             </button>
           ))}
         </ToggleRow>
+        <ToggleRow
+          field="responder_al_recibir_comprobante"
+          label="Responder apenas llega el comprobante"
+          description="Si está desactivado, el aviso de recepción se envía solo si el comprobante sigue sin validar cuando faltan 30 minutos para que cierre la ventana de 24 horas."
+          form={form}
+          setField={setField}
+          disabled={!enabled || !form.procesar_comprobantes_whatsapp}
+        />
+        <ToggleRow
+          field="enviar_recibo_en_ventana"
+          label="Enviar el recibo por el chat si se valida dentro de las 24 horas"
+          description="Manda el recibo en PDF al número que envió el comprobante, sin plantilla, en lugar del canal de los pagos validados. Si la ventana ya cerró, el recibo sale por ese canal."
+          form={form}
+          setField={setField}
+          disabled={!enabled || !form.procesar_comprobantes_whatsapp}
+        />
         <ToggleRow
           field="notificar_rechazo_comprobante"
           label="Avisar cuando se rechaza un comprobante"

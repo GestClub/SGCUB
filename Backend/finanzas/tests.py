@@ -6974,6 +6974,49 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertIn("finanzas.tasks.enviar_comprobante_pago_email", tasks)
 		self.assertNotIn("whatsapp.tasks.send_payment_receipt", tasks)
 
+	def enable_chat_receipt(self):
+		from configuracion.models import ConfiguracionGeneral
+		config = ConfiguracionGeneral.load()
+		config.whatsapp_habilitado = True
+		config.enviar_recibo_en_ventana = True
+		config.canal_recibo_pago_validado = "MAIL"
+		config.save()
+
+	@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="t", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="W")
+	def test_receipt_goes_by_chat_when_approved_inside_the_window(self):
+		from unittest.mock import patch
+		from comunicaciones.models import EnvioNotificacion
+
+		self.enable_chat_receipt()
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				self.assertEqual(self.approve().status_code, 200)
+
+		tasks = [call.args[0] for call in async_task.call_args_list]
+		self.assertNotIn("finanzas.tasks.enviar_comprobante_pago_email", tasks)
+		delivery = EnvioNotificacion.objects.get(canal="WHATSAPP")
+		self.assertEqual(delivery.datos_whatsapp["telefono"], "5492215551234")
+		self.assertTrue(delivery.datos_whatsapp["recibo_en_chat"])
+		self.assertIsNotNone(delivery.comprobante_id)
+
+	@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="t", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="W")
+	def test_receipt_uses_the_configured_channel_after_the_window(self):
+		from datetime import timedelta
+		from unittest.mock import patch
+		from comunicaciones.models import EnvioNotificacion
+
+		self.enable_chat_receipt()
+		message = self.receipt.mensaje
+		message.creado_en = timezone.now() - timedelta(hours=25)
+		message.save()
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				self.assertEqual(self.approve().status_code, 200)
+
+		tasks = [call.args[0] for call in async_task.call_args_list]
+		self.assertIn("finanzas.tasks.enviar_comprobante_pago_email", tasks)
+		self.assertFalse(EnvioNotificacion.objects.filter(canal="WHATSAPP").exists())
+
 	def test_a_receipt_cannot_be_approved_twice(self):
 		self.assertEqual(self.approve().status_code, 200)
 		second = self.approve()

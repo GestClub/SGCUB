@@ -73,6 +73,19 @@ def apply_operation_data(receipt, amount, operation_date, operation_number):
     receipt.numero_operacion = (operation_number or "").strip()
 
 
+def receipt_goes_by_chat(receipt):
+    from .queue import whatsapp_available
+    from .services import is_service_window_open
+
+    configuration = ConfiguracionGeneral.load()
+    return (
+        configuration.enviar_recibo_en_ventana
+        and bool(receipt.telefono)
+        and whatsapp_available(configuration)
+        and is_service_window_open(receipt.telefono, receipt.bsuid)
+    )
+
+
 def payment_parts(socio_ids, amount):
     if len(set(socio_ids)) != len(socio_ids):
         raise ApprovalError("Elegiste el mismo socio más de una vez.")
@@ -98,6 +111,7 @@ def approve_receipt(
         raise ApprovalError("No hay un medio de pago de transferencia habilitado.")
     operation = f" (operación {receipt.numero_operacion})" if receipt.numero_operacion else ""
     note = (note or f"Transferencia recibida por WhatsApp{operation}")[:200]
+    by_chat = receipt_goes_by_chat(receipt)
     vouchers = []
     for part in payment_parts(socio_ids, amount):
         part_amount = Decimal(part["monto"])
@@ -109,6 +123,7 @@ def approve_receipt(
             note,
             user,
             validated_receipt=True,
+            notify_receipt=not by_chat,
         )
         receipt.pagos.add(payment)
         vouchers.append(voucher)
@@ -122,6 +137,11 @@ def approve_receipt(
             detail={"pago_id": payment.pk, "comprobante_id": voucher.pk, "telefono": receipt.telefono},
             user=user,
         )
+    if by_chat:
+        from .queue import enqueue_chat_receipt
+
+        for voucher in vouchers:
+            enqueue_chat_receipt(voucher, receipt.telefono, receipt.mensaje.persona)
     receipt.estado = EstadoComprobanteTransferencia.APROBADO
     receipt.resuelto_por = user
     receipt.resuelto_en = timezone.now()

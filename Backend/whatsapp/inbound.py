@@ -35,6 +35,7 @@ NON_RECEIPT_REPLY_INTERVAL = timedelta(hours=12)
 NEARBY_TEXT_WINDOW = timedelta(minutes=2)
 LATE_TEXT_WINDOW = timedelta(minutes=10)
 FAILED_DOWNLOAD_RETRY_WINDOW = timedelta(days=1)
+ACKNOWLEDGE_BEFORE_CLOSE = timedelta(minutes=30)
 LOW_CONFIDENCE = 0.7
 IGNORED_TYPES = {"reaction", "system", "unsupported", "button", "interactive", "order"}
 DUPLICATE_REPLY = "Este comprobante ya fue recibido. No hace falta que lo envíes de nuevo."
@@ -278,7 +279,24 @@ def send_receipt_reply(receipt, configuration, client, single=True):
         club=configuration.club_nombre,
         via_recibo=receipt_channel_text(configuration),
     )
-    reply(message, text, client, RECEIPT_REPLY)
+    return reply(message, text, client, RECEIPT_REPLY)
+
+
+def acknowledge(receipts, configuration, client):
+    if not receipts:
+        return None
+    sent = send_receipt_reply(receipts[0], configuration, client, single=len(receipts) == 1)
+    if sent:
+        ComprobanteTransferencia.objects.filter(pk__in=[receipt.pk for receipt in receipts]).update(
+            acuse_enviado_en=timezone.now()
+        )
+    return sent
+
+
+def acknowledge_on_arrival(receipts, configuration, client):
+    if configuration.responder_al_recibir_comprobante:
+        return acknowledge(receipts, configuration, client)
+    return None
 
 
 def leave_for_manual_review(receipt, configuration, client, notify=True):
@@ -289,7 +307,7 @@ def leave_for_manual_review(receipt, configuration, client, notify=True):
     receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
     receipt.save()
     if notify:
-        send_receipt_reply(receipt, configuration, client)
+        acknowledge_on_arrival([receipt], configuration, client)
     return receipt
 
 
@@ -327,7 +345,7 @@ def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader, 
     receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
     receipt.save()
     if notify:
-        send_receipt_reply(receipt, configuration, client)
+        acknowledge_on_arrival([receipt], configuration, client)
     return receipt
 
 
@@ -349,7 +367,7 @@ def answer_other_message(message, configuration, client):
 def respond_to_receipts(receipts, configuration, client):
     pending = [receipt for receipt in receipts if receipt.estado == EstadoComprobanteTransferencia.PENDIENTE_APROBACION]
     if pending:
-        send_receipt_reply(pending[0], configuration, client, single=len(pending) == 1)
+        acknowledge_on_arrival(pending, configuration, client)
         return
     duplicates = [receipt for receipt in receipts if receipt.estado == EstadoComprobanteTransferencia.DUPLICADO]
     if duplicates:
@@ -462,7 +480,49 @@ def process_inbound_groups(client=None, reader=None, now=None):
         except Exception:
             logger.exception("WhatsApp: no se pudieron procesar los mensajes %s", message_ids)
         processed += 1
+    try:
+        acknowledge_before_window_closes(configuration, client, now)
+    except Exception:
+        logger.exception("WhatsApp: no se pudieron enviar los acuses pendientes")
     return processed
+
+
+def last_message_at(receipt):
+    sender = same_sender(receipt.mensaje)
+    if sender is None:
+        return None
+    last = (
+        MensajeWhatsApp.objects.filter(sender, direccion=DireccionMensaje.ENTRANTE)
+        .order_by("-creado_en")
+        .values_list("creado_en", flat=True)
+        .first()
+    )
+    return last
+
+
+def acknowledge_before_window_closes(configuration, client=None, now=None):
+    from .services import SERVICE_WINDOW
+
+    now = now or timezone.now()
+    receipts = (
+        ComprobanteTransferencia.objects.filter(
+            estado__in=OPEN_STATES, acuse_enviado_en__isnull=True, creado_en__gte=now - RETRY_WINDOW
+        )
+        .select_related("mensaje__persona")
+        .order_by("creado_en", "pk")
+    )
+    by_sender = {}
+    for receipt in receipts:
+        by_sender.setdefault(sender_key(receipt), []).append(receipt)
+    acknowledged = 0
+    for group in by_sender.values():
+        last = last_message_at(group[0])
+        if last is None or not now - SERVICE_WINDOW < last <= now - SERVICE_WINDOW + ACKNOWLEDGE_BEFORE_CLOSE:
+            continue
+        client = client or WhatsAppClient()
+        if acknowledge(group, configuration, client):
+            acknowledged += 1
+    return acknowledged
 
 
 def process_inbound_message(message_id, client=None, reader=None):

@@ -46,6 +46,8 @@ FIELD_SECTIONS = {
     "whatsapp_reserva_critica": (Seccion.COMUNICACIONES, "WhatsApp reservados para comprobantes"),
     "procesar_comprobantes_whatsapp": (Seccion.COMUNICACIONES, "Procesar comprobantes recibidos por WhatsApp"),
     "minutos_espera_respuesta": (Seccion.COMUNICACIONES, "Minutos de espera antes de responder"),
+    "responder_al_recibir_comprobante": (Seccion.COMUNICACIONES, "Responder apenas llega el comprobante"),
+    "enviar_recibo_en_ventana": (Seccion.COMUNICACIONES, "Enviar el recibo por el chat dentro de las 24 horas"),
     "notificar_rechazo_comprobante": (Seccion.COMUNICACIONES, "Avisar el rechazo de un comprobante"),
     "mensaje_respuesta_comprobante": (Seccion.COMUNICACIONES, "Respuesta al recibir un comprobante"),
     "mensaje_respuesta_no_comprobante": (Seccion.COMUNICACIONES, "Respuesta a mensajes que no son comprobantes"),
