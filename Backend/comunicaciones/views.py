@@ -557,3 +557,32 @@ def notice_send(request):
         {"id": notificacion.pk, "enviados": len(recipients), "excluidos": len(excluded)},
         status=status.HTTP_201_CREATED,
     )
+
+
+@extend_schema(
+    tags=["Comunicaciones / Avisos"],
+    summary="Destinatarios posibles de un aviso, con filtros",
+    description=(
+        "uso: tipo de aviso. Filtros: entidad (socios, jugadores, todos), categoria (ids, none o gender:M/F, "
+        "incluye la categoría secundaria), liga (ids), edad_min, edad_max, financiero (al_dia, por_vencer, vencido), "
+        "documental (al_dia, por_vencer, inhabilitada) y periodo (solo para el recordatorio de cuota). No incluye docentes."
+    ),
+)
+@api_view(["GET"])
+def notice_recipient_list(request):
+    from padron.reports import ReportFilterError
+
+    from .recipients import notice_recipients, parse_recipient_filters
+
+    try:
+        filters = parse_recipient_filters(request.query_params)
+    except ReportFilterError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    rows = notice_recipients(filters)
+    data = {"uso": filters["usage"]}
+    if filters["usage"] == "RECORDATORIO_CUOTA":
+        periods = sorted({row["periodo"] for row in rows})
+        period = filters["period"] or (periods[0] if periods else "")
+        rows = [row for row in rows if row["periodo"] == period]
+        data.update(periodos=periods, periodo=period)
+    return Response({**data, "total": len(rows), "filas": rows})

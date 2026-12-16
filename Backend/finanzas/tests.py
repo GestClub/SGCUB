@@ -6666,6 +6666,70 @@ class UnifiedNoticeTest(PagoTestBase):
 		self.assertEqual(self.preview(canal="MAIL", uso="OTRO", socios=[self.socio.pk]).status_code, 400)
 
 
+class NoticeRecipientsTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from padron.models import Categoria, Docente, Jugador, Liga
+		self.agosto.estado_cuota = EstadoCuotaChoices.VENCIDA_1
+		self.agosto.save(update_fields=["estado_cuota"])
+		self.main = Categoria.objects.create(nombre="Infantiles", anio_vigente=2026, genero="M")
+		self.secondary = Categoria.objects.create(nombre="Juveniles", anio_vigente=2026, genero="M")
+		self.league = Liga.objects.create(nombre="Liga Test", abreviatura="LT")
+		minor = Persona.objects.create(nombre="Tomás", apellido="Sol", dni="50111222", fecha_nacimiento=date(2010, 1, 1))
+		self.player_socio = Socio.objects.create(persona=minor)
+		player = Jugador.objects.create(socio=self.player_socio, categoria=self.main, categoria_secundaria=self.secondary)
+		player.ligas.add(self.league)
+		Docente.objects.create(persona=Persona.objects.create(nombre="Luis", apellido="Doc", dni="30111222"))
+
+	def rows(self, **params):
+		response = self.client.get(reverse("comunicaciones-avisos-destinatarios"), {"uso": "COMUNICADO", **params})
+		self.assertEqual(response.status_code, 200, response.data)
+		return response.data
+
+	def names(self, **params):
+		return [row["nombre"] for row in self.rows(**params)["filas"]]
+
+	def test_announcement_lists_members_and_players_but_not_teachers(self):
+		self.assertEqual(self.names(), ["Juan Paz", "Tomás Sol"])
+		self.assertEqual(self.names(entidad="socios"), ["Juan Paz"])
+		self.assertEqual(self.names(entidad="jugadores"), ["Tomás Sol"])
+
+	def test_category_filter_includes_the_secondary_category(self):
+		self.assertEqual(self.names(categoria=str(self.secondary.pk)), ["Tomás Sol"])
+		self.assertEqual(self.names(categoria="none"), ["Juan Paz"])
+
+	def test_league_age_financial_and_documentation_filters(self):
+		self.assertEqual(self.names(liga=str(self.league.pk)), ["Tomás Sol"])
+		self.assertEqual(self.names(edad_max="17"), ["Tomás Sol"])
+		self.assertEqual(self.names(financiero="vencido"), ["Juan Paz"])
+		self.assertEqual(self.names(financiero="al_dia"), ["Tomás Sol"])
+		row = self.rows(entidad="jugadores")["filas"][0]
+		self.assertEqual(self.names(documental=row["estado_documental"]), ["Tomás Sol"])
+		self.assertEqual(self.rows(entidad="socios")["filas"][0]["estado_documental_display"], "No corresponde")
+
+	def test_debt_notice_lists_only_overdue_members_with_their_amount(self):
+		rows = self.rows(uso="DEUDA")["filas"]
+
+		self.assertEqual([(row["nombre"], row["cuotas_vencidas"], row["monto_vencido"]) for row in rows], [("Juan Paz", 1, "1000.00")])
+
+	def test_due_reminder_defaults_to_the_next_period(self):
+		today = timezone.localdate()
+		crear_cuota_con_cargo(self.cuenta, "2099-01", "1000.00", venc1=today + timedelta(days=40), venc2=today + timedelta(days=50))
+		crear_cuota_con_cargo(self.cuenta, "2098-12", "1000.00", venc1=today + timedelta(days=10), venc2=today + timedelta(days=20))
+
+		data = self.rows(uso="RECORDATORIO_CUOTA")
+		chosen = self.rows(uso="RECORDATORIO_CUOTA", periodo="2099-01")
+
+		self.assertEqual((data["periodos"], data["periodo"]), (["2098-12", "2099-01"], "2098-12"))
+		self.assertEqual([row["periodo"] for row in chosen["filas"]], ["2099-01"])
+
+	def test_invalid_filters_are_rejected(self):
+		url = reverse("comunicaciones-avisos-destinatarios")
+		self.assertEqual(self.client.get(url, {"uso": "OTRO"}).status_code, 400)
+		self.assertEqual(self.client.get(url, {"uso": "COMUNICADO", "entidad": "docentes"}).status_code, 400)
+		self.assertEqual(self.client.get(url, {"uso": "COMUNICADO", "financiero": "raro"}).status_code, 400)
+
+
 class SuggestSociosTest(PagoTestBase):
 	def setUp(self):
 		super().setUp()
