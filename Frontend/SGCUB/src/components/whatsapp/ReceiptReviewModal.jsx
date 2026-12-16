@@ -154,9 +154,6 @@ function SocioSelection({ suggestions, selected, onChange, multiple, onMultipleC
           disabled={disabled}
         />
       </div>
-      {phoneMatches.length === 0 && (
-        <Notice icon="person_search">El número que envió el comprobante no está asociado a ningún socio, jugador ni familiar. Buscá a quién imputarle el pago.</Notice>
-      )}
       {phoneMatches.length > 1 && (
         <p className="text-sm text-on-surface-variant">El número es de un familiar asociado a varios socios o jugadores. Elegí a quién corresponde el pago.</p>
       )}
@@ -522,7 +519,7 @@ export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, o
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-variant/30 px-4 py-3">
               <div className="flex min-w-0 flex-col gap-1.5">
                 <p className="truncate text-base font-semibold text-on-surface">{sender}</p>
-                {!receipt.persona_nombre && (
+                {!(receipt.socios_sugeridos || []).some((suggestion) => suggestion.por_telefono) && (
                   <p className="text-sm text-on-surface-variant">Contacto no registrado en la base de datos</p>
                 )}
               </div>
