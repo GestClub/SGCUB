@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Checkbox, Modal, Textarea } from '@mantine/core'
+import { Checkbox, Modal, Text, Textarea } from '@mantine/core'
 import { approveWhatsAppReceipt, discardWhatsAppReceipt, getWhatsAppReceiptAllocation, rejectWhatsAppReceipt } from '../../api/whatsapp'
 import useClubName from '../../hooks/useClubName'
 import { openWhatsAppChat } from '../../utils/whatsapp'
@@ -330,10 +330,10 @@ function ConversationButton({ phone, clubName }) {
       onClick={open}
       disabled={!phone}
       title={phone ? undefined : 'El remitente no compartió su número de teléfono'}
-      className={`${SECONDARY_BUTTON_CLASS} self-start`}
+      className={`${SECONDARY_BUTTON_CLASS} shrink-0`}
     >
       <span className="material-symbols-outlined text-[20px]" aria-hidden="true">chat</span>
-      Abrir conversación
+      Enviar whats app
     </button>
   )
 }
@@ -405,7 +405,7 @@ function ReviewForm({ receipt, onResolved }) {
         showErrors={showErrors}
         disabled={busy}
       />
-      <div className="flex flex-col gap-1 rounded-lg bg-surface-container-low px-3 py-2">
+      <div className="grid grid-cols-1 gap-x-6 gap-y-1 rounded-lg bg-surface-container-low px-4 py-3 sm:grid-cols-2">
         <DataLine label="Ordenante">{receipt.nombre_origen}</DataLine>
         <DataLine label="CUIT">{receipt.cuit_origen}</DataLine>
         <DataLine label="Banco o billetera">{receipt.banco_origen}</DataLine>
@@ -417,7 +417,7 @@ function ReviewForm({ receipt, onResolved }) {
             El archivo se va a marcar como «No es un comprobante» y deja de estar pendiente. No se registra ningún pago ni se le avisa al remitente.
           </Notice>
           {error && <p role="alert" className="text-sm text-error">{error}</p>}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <div className="flex flex-col-reverse gap-2 border-t border-outline-variant/30 pt-4 sm:flex-row sm:justify-end">
             <button type="button" onClick={() => changeMode('review')} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>Volver</button>
             <button type="button" onClick={discard} disabled={busy} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>
               {busy ? 'Guardando...' : 'No es un comprobante'}
@@ -440,7 +440,7 @@ function ReviewForm({ receipt, onResolved }) {
             disabled={busy}
           />
           {error && <p role="alert" className="text-sm text-error">{error}</p>}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <div className="flex flex-col-reverse gap-2 border-t border-outline-variant/30 pt-4 sm:flex-row sm:justify-end">
             <button type="button" onClick={() => changeMode('review')} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>Volver</button>
             <button type="button" onClick={reject} disabled={busy} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>
               {busy ? 'Rechazando...' : 'Rechazar comprobante'}
@@ -461,15 +461,17 @@ function ReviewForm({ receipt, onResolved }) {
           />
           <AllocationPreview allocation={allocation} multiple={multiple} />
           {error && <p role="alert" className="text-sm text-error">{error}</p>}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={() => changeMode('discard')} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">do_not_disturb_on</span>
-              No es un comprobante
-            </button>
-            <button type="button" onClick={() => changeMode('reject')} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">block</span>
-              Rechazar
-            </button>
+          <div className="flex flex-col-reverse gap-2 border-t border-outline-variant/30 pt-4 md:flex-row md:items-center md:justify-between">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button type="button" onClick={() => changeMode('discard')} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">do_not_disturb_on</span>
+                No es un comprobante
+              </button>
+              <button type="button" onClick={() => changeMode('reject')} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">block</span>
+                Rechazar
+              </button>
+            </div>
             <button type="button" onClick={approve} disabled={busy || allocation.loading} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">check</span>
               {busy ? 'Registrando pago...' : 'Aprobar y registrar el pago'}
@@ -495,18 +497,26 @@ export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, o
 
   return (
     <>
-      <Modal opened onClose={onClose} title={`Comprobante recibido por WhatsApp #${receipt.id}`} size="xl" centered>
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <div className="flex flex-col gap-4">
+      <Modal
+        opened
+        onClose={onClose}
+        title={<Text fw={700} size="xl">Comprobante recibido por WhatsApp #{receipt.id}</Text>}
+        size="72rem"
+        centered
+      >
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+          <div className="flex flex-col gap-4 lg:sticky lg:top-0 lg:self-start">
             <ReceiptFilePreview receipt={receipt} />
             <Observations items={receipt.observaciones} />
           </div>
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm text-on-surface-variant">{sender}</p>
-              <StatusBadge badge={receiptBadge(receipt)} />
+          <div className="flex min-w-0 flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-variant/30 px-4 py-3">
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <p className="truncate text-base font-semibold text-on-surface">{sender}</p>
+                <StatusBadge badge={receiptBadge(receipt)} />
+              </div>
+              <ConversationButton phone={receipt.telefono} clubName={clubName} />
             </div>
-            <ConversationButton phone={receipt.telefono} clubName={clubName} />
             {isPending(receipt) ? (
               <ReviewForm receipt={receipt} onResolved={resolved} />
             ) : (

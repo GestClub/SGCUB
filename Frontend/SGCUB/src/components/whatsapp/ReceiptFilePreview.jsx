@@ -28,7 +28,7 @@ export default function ReceiptFilePreview({ receipt }) {
   if (!file.url) {
     return (
       <SkeletonStatus label="Cargando el comprobante...">
-        <SkeletonBlock className="h-96 w-full" />
+        <SkeletonBlock className="h-[65dvh] w-full" />
       </SkeletonStatus>
     )
   }
@@ -37,9 +37,9 @@ export default function ReceiptFilePreview({ receipt }) {
   return (
     <div className="flex flex-col gap-2">
       {isPdf ? (
-        <iframe title="Comprobante recibido" src={file.url} className="h-[60dvh] w-full rounded-lg border border-outline-variant/30" />
+        <iframe title="Comprobante recibido" src={file.url} className="h-[65dvh] min-h-96 w-full rounded-lg border border-outline-variant/30" />
       ) : (
-        <img src={file.url} alt="Comprobante recibido por WhatsApp" className="max-h-[60dvh] w-full rounded-lg border border-outline-variant/30 object-contain bg-surface-container-low" />
+        <img src={file.url} alt="Comprobante recibido por WhatsApp" className="max-h-[65dvh] w-full rounded-lg border border-outline-variant/30 object-contain bg-surface-container-low" />
       )}
       <a href={file.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 self-start text-sm font-semibold text-primary hover:underline">
         <span className="material-symbols-outlined text-[18px]" aria-hidden="true">open_in_new</span>
