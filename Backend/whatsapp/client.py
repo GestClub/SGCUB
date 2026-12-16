@@ -205,6 +205,19 @@ class WhatsAppClient:
             fallback_fields=basic,
         )
 
+    def get_pricing_analytics(self, start, end):
+        field = (
+            f"pricing_analytics.start({int(start)}).end({int(end)}).granularity(DAILY)"
+            '.dimensions(["PRICING_CATEGORY","PRICING_TYPE"])'
+        )
+        data = self._get_fields(self.waba_id, [field, "currency"])
+        points = [
+            point
+            for group in (data.get("pricing_analytics") or {}).get("data", [])
+            for point in group.get("data_points", [])
+        ]
+        return {"currency": data.get("currency") or "", "points": points}
+
     def get_account_status(self):
         return self._get_fields(
             self.waba_id,

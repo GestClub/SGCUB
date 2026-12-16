@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db.models import Q
 from django.utils import timezone
@@ -167,14 +168,27 @@ def sync_templates(client=None):
     return {"sincronizadas": len(seen), "deshabilitadas": removed}
 
 
-def service_messages_this_month():
-    start = timezone.localtime().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    return MensajeWhatsApp.objects.filter(
-        direccion=DireccionMensaje.SALIENTE,
-        plantilla__isnull=True,
-        creado_en__gte=start,
-        estado__in=[EstadoMensaje.ENTREGADO, EstadoMensaje.LEIDO],
-    ).count()
+def month_start():
+    return timezone.localtime().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def monthly_spending(client):
+    start = month_start()
+    analytics = client.get_pricing_analytics(start.timestamp(), timezone.now().timestamp())
+    groups = {}
+    for point in analytics["points"]:
+        key = (str(point.get("pricing_category") or "").lower(), str(point.get("pricing_type") or "").lower())
+        group = groups.setdefault(key, {"categoria": key[0], "tipo": key[1], "mensajes": 0, "costo": Decimal("0")})
+        group["mensajes"] += int(point.get("volume") or 0)
+        group["costo"] += Decimal(str(point.get("cost") or 0))
+    rows = sorted(groups.values(), key=lambda row: (-row["costo"], row["categoria"], row["tipo"]))
+    return {
+        "desde": start.date(),
+        "moneda": analytics["currency"],
+        "total": str(sum((row["costo"] for row in rows), Decimal("0"))),
+        "mensajes": sum(row["mensajes"] for row in rows),
+        "detalle": [{**row, "costo": str(row["costo"])} for row in rows],
+    }
 
 
 def integration_status(client=None):
@@ -185,8 +199,8 @@ def integration_status(client=None):
         "numero": None,
         "cuenta": None,
         "error": "",
-        "servicio_mes": service_messages_this_month(),
-        "servicio_cupo_gratis": 1000,
+        "gasto_mes": None,
+        "gasto_mes_error": "",
     }
     if configured:
         try:
@@ -194,6 +208,10 @@ def integration_status(client=None):
             data["cuenta"] = client.get_account_status()
         except WhatsAppError as exc:
             data["error"] = exc.user_message
+        try:
+            data["gasto_mes"] = monthly_spending(client)
+        except WhatsAppError as exc:
+            data["gasto_mes_error"] = exc.user_message
     data["bloqueos"] = health_problems((data["cuenta"] or {}).get("health_status"))
     return data
 

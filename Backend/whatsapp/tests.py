@@ -480,7 +480,42 @@ class StatusViewTest(TestCase):
         response = self.api.get(reverse("whatsapp-estado"))
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data["configurado"])
-        self.assertEqual(response.data["servicio_mes"], 0)
+        self.assertNotIn("servicio_mes", response.data)
+
+
+class MonthlySpendingTest(TestCase):
+    def test_spending_adds_meta_costs_by_category_and_type(self):
+        from .services import monthly_spending
+
+        client = MagicMock()
+        client.get_pricing_analytics.return_value = {"currency": "USD", "points": [
+            {"pricing_category": "UTILITY", "pricing_type": "REGULAR", "volume": 3, "cost": 0.078},
+            {"pricing_category": "UTILITY", "pricing_type": "REGULAR", "volume": 2, "cost": 0.052},
+            {"pricing_category": "SERVICE", "pricing_type": "FREE_CUSTOMER_SERVICE", "volume": 7, "cost": 0},
+        ]}
+
+        spending = monthly_spending(client)
+
+        self.assertEqual((spending["moneda"], spending["total"], spending["mensajes"]), ("USD", "0.130", 12))
+        self.assertEqual(
+            [(row["categoria"], row["tipo"], row["mensajes"], row["costo"]) for row in spending["detalle"]],
+            [("utility", "regular", 5, "0.130"), ("service", "free_customer_service", 7, "0")],
+        )
+
+    def test_a_meta_error_does_not_break_the_status(self):
+        from .services import integration_status
+
+        client = MagicMock()
+        client.is_configured.return_value = True
+        client.get_phone_number_status.return_value = {}
+        client.get_account_status.return_value = {}
+        error = WhatsAppError("sin permiso")
+        client.get_pricing_analytics.side_effect = error
+
+        status = integration_status(client)
+
+        self.assertIsNone(status["gasto_mes"])
+        self.assertEqual(status["gasto_mes_error"], error.user_message)
 
 
 class HealthProblemsTest(TestCase):
