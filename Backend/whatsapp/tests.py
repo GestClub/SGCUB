@@ -1055,6 +1055,18 @@ class InboundReceiptTest(TestCase):
 
         self.assertTrue(self.replies()[0].endswith("te enviaremos el recibo por WhatsApp."))
 
+    def test_acknowledgement_mentions_the_chat_when_the_receipt_can_go_by_it(self):
+        from .inbound import receipt_channel_text
+
+        configuration = enable_whatsapp(enviar_recibo_en_ventana=True, canal_recibo_pago_validado="MAIL")
+        self.assertEqual(receipt_channel_text(configuration), "por este medio o por correo electrónico")
+        configuration = enable_whatsapp(canal_recibo_pago_validado="NINGUNO")
+        self.assertEqual(receipt_channel_text(configuration), "por este medio")
+        configuration = enable_whatsapp(canal_recibo_pago_validado="WHATSAPP")
+        self.assertEqual(receipt_channel_text(configuration), "por WhatsApp")
+        configuration = enable_whatsapp(enviar_recibo_en_ventana=False, canal_recibo_pago_validado="NINGUNO")
+        self.assertEqual(receipt_channel_text(configuration), "")
+
     def test_files_the_reader_does_not_recognize_go_to_manual_review(self):
         from .inbound import NOT_RECEIPT_WARNING
         from .models import EstadoComprobanteTransferencia

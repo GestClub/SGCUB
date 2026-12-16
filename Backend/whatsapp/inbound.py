@@ -48,6 +48,11 @@ RECEIPT_CHANNEL_TEXTS = {
     CanalReciboChoices.MAIL: "por correo electrónico",
     CanalReciboChoices.WHATSAPP: "por WhatsApp",
 }
+CHAT_RECEIPT_TEXTS = {
+    CanalReciboChoices.MAIL: "por este medio o por correo electrónico",
+    CanalReciboChoices.WHATSAPP: "por WhatsApp",
+    CanalReciboChoices.NINGUNO: "por este medio",
+}
 NOT_RECEIPT_WARNING = "La lectura automática no reconoció un comprobante en el archivo: revisalo o marcalo como «No es un comprobante»"
 NO_AMOUNT_WARNING = "La lectura automática no encontró el monto: cargalo leyendo el comprobante"
 
@@ -264,8 +269,10 @@ def receipt_channel_text(configuration):
     from .queue import whatsapp_available
 
     channel = configuration.canal_recibo_pago_validado
-    if channel == CanalReciboChoices.WHATSAPP and not whatsapp_available(configuration):
-        channel = CanalReciboChoices.MAIL
+    if not whatsapp_available(configuration):
+        return RECEIPT_CHANNEL_TEXTS[CanalReciboChoices.MAIL] if channel != CanalReciboChoices.NINGUNO else ""
+    if configuration.enviar_recibo_en_ventana:
+        return CHAT_RECEIPT_TEXTS[channel]
     return RECEIPT_CHANNEL_TEXTS.get(channel, "")
 
 

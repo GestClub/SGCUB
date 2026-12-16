@@ -11,7 +11,7 @@ export const DEFAULT_NON_RECEIPT_REPLY = 'Este número es exclusivo para recibir
 const REPLY_MESSAGES = {
   mensaje_respuesta_comprobante: {
     title: 'Respuesta al recibir un comprobante',
-    description: 'Se envía al terminar la espera antes de responder (o antes de que cierre la ventana de 24 horas, si no se responde apenas llega), una sola vez aunque lleguen varios comprobantes juntos. Si el monto todavía no se cargó, {monto} se quita del mensaje. {via_recibo} dice por dónde llega el recibo según el canal de los pagos validados; si está en "No enviar", se quita la oración que lo contiene. Es un mensaje de servicio: no usa plantilla y entra en los 1.000 mensajes de servicio gratis por mes.',
+    description: 'Se envía al terminar la espera antes de responder (o antes de que cierre la ventana de 24 horas, si no se responde apenas llega), una sola vez aunque lleguen varios comprobantes juntos. Si el monto todavía no se cargó, {monto} se quita del mensaje. {via_recibo} dice por dónde llega el recibo según el canal de los pagos validados, y suma "por este medio" si el recibo puede salir por el chat; si no se envía recibo, se quita la oración que lo contiene. Es un mensaje de servicio: no usa plantilla y entra en los 1.000 mensajes de servicio gratis por mes.',
     defaultValue: DEFAULT_RECEIPT_REPLY,
     variables: ['{nombre}', '{monto}', '{via_recibo}', '{club}'],
   },
