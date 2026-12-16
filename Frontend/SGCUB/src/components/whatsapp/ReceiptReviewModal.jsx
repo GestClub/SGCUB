@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Checkbox, Modal, Text, Textarea } from '@mantine/core'
+import { forwardRef, useEffect, useMemo, useState } from 'react'
+import { Checkbox, Modal, MultiSelect, Select, Text, Textarea } from '@mantine/core'
 import { approveWhatsAppReceipt, discardWhatsAppReceipt, getWhatsAppReceiptAllocation, rejectWhatsAppReceipt } from '../../api/whatsapp'
 import useClubName from '../../hooks/useClubName'
 import { openWhatsAppChat } from '../../utils/whatsapp'
@@ -94,45 +94,38 @@ function OperationFields({ amount, onAmountChange, date, onDateChange, number, o
   )
 }
 
-function SuggestionOption({ suggestion, active, multiple, onToggle }) {
+const SuggestionItem = forwardRef(function SuggestionItem({ label, description, ...others }, ref) {
   return (
-    <button
-      type="button"
-      role={multiple ? 'checkbox' : 'radio'}
-      aria-checked={active}
-      onClick={onToggle}
-      className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${active ? 'border-primary bg-primary-fixed/20' : 'border-outline-variant/40 hover:bg-surface-container-low'}`}
-    >
-      <span className="material-symbols-outlined shrink-0 text-primary" style={{ fontSize: 20 }} aria-hidden="true">
-        {multiple ? (active ? 'check_box' : 'check_box_outline_blank') : (active ? 'radio_button_checked' : 'radio_button_unchecked')}
-      </span>
-      <span className="flex flex-col gap-0.5">
-        <span className="font-semibold text-on-surface">{suggestion.nombre}</span>
-        <span className="text-sm text-on-surface-variant">{suggestion.motivos.join(' · ')}</span>
-      </span>
-    </button>
+    <div ref={ref} {...others}>
+      <p className="font-semibold">{label}</p>
+      {description && <p className="text-xs opacity-80">{description}</p>}
+    </div>
   )
-}
+})
+
+const socioOption = (socio, description) => ({ value: String(socio.socio_id), label: socio.nombre, description })
 
 function SocioSelection({ suggestions, selected, onChange, multiple, onMultipleChange, showErrors, disabled }) {
   const phoneMatches = suggestions.filter((suggestion) => suggestion.por_telefono)
-  const [searching, setSearching] = useState(phoneMatches.length === 0)
-  const isSelected = (socioId) => selected.some((socio) => socio.socio_id === socioId)
-  const extraSelected = selected.filter((socio) => !suggestions.some((suggestion) => suggestion.socio_id === socio.socio_id))
-
-  const choose = (socio) => {
-    if (isSelected(socio.socio_id)) {
-      const remaining = selected.filter((item) => item.socio_id !== socio.socio_id)
-      onChange(remaining)
-      if (remaining.length === 0 && phoneMatches.length === 0) setSearching(true)
-      return
-    }
-    onChange(multiple ? [...selected, socio] : [socio])
+  const [searching, setSearching] = useState(false)
+  const options = useMemo(() => [
+    ...suggestions.map((suggestion) => socioOption(suggestion, suggestion.motivos.join(' · '))),
+    ...selected
+      .filter((socio) => !suggestions.some((suggestion) => suggestion.socio_id === socio.socio_id))
+      .map((socio) => socioOption(socio, 'Elegido desde la búsqueda')),
+  ], [suggestions, selected])
+  const toSocio = (value) => {
+    const option = options.find((item) => item.value === value)
+    return { socio_id: Number(value), nombre: option?.label ?? '' }
   }
+  const showPicker = searching || options.length === 0
+  const error = showErrors && selected.length === 0 ? 'Elegí a quién imputarle el pago.' : undefined
+  const label = multiple ? 'Socios o jugadores' : 'Socio o jugador'
 
   const pick = (socio) => {
     const option = { socio_id: socio.socio_id, nombre: `${socio.nombre} ${socio.apellido}`.trim() }
-    if (!isSelected(option.socio_id)) choose(option)
+    const already = selected.some((item) => item.socio_id === option.socio_id)
+    if (!already) onChange(multiple ? [...selected, option] : [option])
     setSearching(false)
   }
 
@@ -145,7 +138,7 @@ function SocioSelection({ suggestions, selected, onChange, multiple, onMultipleC
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold text-on-surface">
-          {multiple ? 'Socios o jugadores' : 'Socio o jugador'}<span className="text-error font-bold"> *</span>
+          {label}<span className="text-error font-bold"> *</span>
         </p>
         <Checkbox
           label="El pago corresponde a más de un socio"
@@ -157,51 +150,45 @@ function SocioSelection({ suggestions, selected, onChange, multiple, onMultipleC
       {phoneMatches.length > 1 && (
         <p className="text-sm text-on-surface-variant">El número es de un familiar asociado a varios socios o jugadores. Elegí a quién corresponde el pago.</p>
       )}
-      {suggestions.length > 0 && (
-        <div role={multiple ? 'group' : 'radiogroup'} aria-label="Socios sugeridos" className="flex flex-col gap-1.5">
-          {suggestions.map((suggestion) => (
-            <SuggestionOption
-              key={suggestion.socio_id}
-              suggestion={suggestion}
-              multiple={multiple}
-              active={isSelected(suggestion.socio_id)}
-              onToggle={() => choose({ socio_id: suggestion.socio_id, nombre: suggestion.nombre })}
-            />
-          ))}
-        </div>
-      )}
-      {extraSelected.length > 0 && (
-        <ul className="flex flex-col gap-1.5">
-          {extraSelected.map((socio) => (
-            <li key={socio.socio_id} className="flex items-center justify-between gap-2 rounded-lg border border-primary bg-primary-fixed/20 px-3 py-2">
-              <span className="font-semibold text-on-surface">{socio.nombre}</span>
-              <button
-                type="button"
-                onClick={() => choose(socio)}
-                aria-label={`Quitar a ${socio.nombre}`}
-                className="flex items-center rounded-md p-1 text-on-surface-variant hover:bg-surface-container cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: 18 }} aria-hidden="true">close</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {searching ? (
+      {options.length > 0 && (multiple ? (
+        <MultiSelect
+          aria-label={label}
+          placeholder={selected.length ? '' : 'Elegí los socios'}
+          data={options}
+          value={selected.map((socio) => String(socio.socio_id))}
+          onChange={(values) => onChange(values.map(toSocio))}
+          itemComponent={SuggestionItem}
+          error={error}
+          disabled={disabled}
+        />
+      ) : (
+        <Select
+          aria-label={label}
+          placeholder="Elegí el socio"
+          data={options}
+          value={selected[0] ? String(selected[0].socio_id) : null}
+          onChange={(value) => onChange(value ? [toSocio(value)] : [])}
+          itemComponent={SuggestionItem}
+          clearable
+          error={error}
+          disabled={disabled}
+        />
+      ))}
+      {showPicker ? (
         <div className="flex flex-col gap-1.5">
           <SocioPicker compact includeInactive onSelect={pick} />
-          {selected.length > 0 && (
+          {options.length > 0 && (
             <button type="button" onClick={() => setSearching(false)} disabled={disabled} className="self-start text-sm font-semibold text-primary hover:underline cursor-pointer">
               Cancelar búsqueda
             </button>
           )}
+          {options.length === 0 && error && <p className="text-sm text-error font-medium">{error}</p>}
         </div>
       ) : (
         <button type="button" onClick={() => setSearching(true)} disabled={disabled} className="self-start text-sm font-semibold text-primary hover:underline cursor-pointer">
           {multiple ? 'Agregar otro socio' : 'Buscar otro socio'}
         </button>
       )}
-      {showErrors && selected.length === 0 && <p className="text-sm text-error font-medium">Elegí a quién imputarle el pago.</p>}
     </div>
   )
 }
