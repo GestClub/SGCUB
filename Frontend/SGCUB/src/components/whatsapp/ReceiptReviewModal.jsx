@@ -395,7 +395,7 @@ function ReviewForm({ receipt, onResolved }) {
   const reject = () => {
     setShowErrors(true)
     if (!operationReady || !reason.trim()) return
-    submit(() => rejectWhatsAppReceipt(receipt.id, { ...operationData, motivo: reason.trim() }), 'No se pudo rechazar el comprobante.')
+    submit(() => rejectWhatsAppReceipt(receipt.id, { ...operationData, motivo: reason.trim(), socio_ids: socioIds }), 'No se pudo rechazar el comprobante.')
   }
 
   return (

@@ -107,6 +107,7 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
     resuelto_por_nombre = serializers.SerializerMethodField()
     recibos = serializers.SerializerMethodField()
     observaciones = serializers.SerializerMethodField()
+    socios = serializers.SerializerMethodField()
 
     class Meta:
         model = ComprobanteTransferencia
@@ -134,6 +135,7 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
             "duplicado_de",
             "recibos",
             "observaciones",
+            "socios",
             "resuelto_por_nombre",
             "resuelto_en",
             "motivo_rechazo",
@@ -171,6 +173,9 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
             }
             for voucher in vouchers
         ]
+
+    def get_socios(self, receipt):
+        return [{"socio_id": socio.pk, "nombre": full_name(socio.persona)} for socio in receipt.socios.all()]
 
     def get_observaciones(self, receipt):
         return observations_of(receipt)

@@ -198,7 +198,7 @@ RECEIPT_LIST_LIMIT = 300
 def _receipts():
     from .models import ComprobanteTransferencia
 
-    return ComprobanteTransferencia.objects.select_related("mensaje__persona", "resuelto_por")
+    return ComprobanteTransferencia.objects.select_related("mensaje__persona", "resuelto_por").prefetch_related("socios__persona")
 
 
 @extend_schema(tags=["WhatsApp"], summary="Comprobantes de transferencia recibidos por WhatsApp")
@@ -250,6 +250,7 @@ class ApproveReceiptSerializer(OperationDataSerializer):
 
 class RejectReceiptSerializer(OperationDataSerializer):
     motivo = serializers.CharField(max_length=300, allow_blank=True)
+    socio_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, default=list)
 
 
 @extend_schema(tags=["WhatsApp"], summary="Aprueba un comprobante y registra el pago", request=ApproveReceiptSerializer)
@@ -287,7 +288,7 @@ def reject_receipt_view(request, pk):
     user = request.user if request.user.is_authenticated else None
     try:
         receipt = reject_receipt(
-            pk, data["motivo"], data["monto"], data["fecha_operacion"], data["numero_operacion"], user
+            pk, data["motivo"], data["monto"], data["fecha_operacion"], data["numero_operacion"], user, data["socio_ids"]
         )
     except ApprovalError as exc:
         return Response({"detail": str(exc)}, status=400)

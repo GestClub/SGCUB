@@ -42,7 +42,7 @@ function useReceipts() {
 }
 
 function ReceiptRow({ receipt, onOpen }) {
-  const suggestion = receipt.socios_sugeridos[0]
+  const socios = (receipt.socios || []).map((socio) => socio.nombre).join(', ')
   const open = () => onOpen(receipt)
   return (
     <tr
@@ -66,7 +66,7 @@ function ReceiptRow({ receipt, onOpen }) {
         <p>{formatDate(receipt.fecha_operacion)}</p>
         {receipt.numero_operacion && <p className="truncate">N° {receipt.numero_operacion}</p>}
       </td>
-      <td className="py-3 px-4 text-sm text-on-surface max-sm:hidden">{suggestion ? suggestion.nombre : '—'}</td>
+      <td className="py-3 px-4 text-sm text-on-surface max-sm:hidden">{socios || '—'}</td>
       <td className="py-3 px-4">
         <StatusBadge badge={receiptBadge(receipt)} />
         {receipt.advertencias.length > 0 && receipt.estado === 'PENDIENTE_APROBACION' && (
@@ -112,7 +112,7 @@ export default function WhatsAppReceiptsPage() {
               <th scope="col" className={HEADER_CLASS}>Remitente</th>
               <th scope="col" className={`${HEADER_CLASS} text-right`}>Monto</th>
               <th scope="col" className={`${HEADER_CLASS} max-md:hidden`}>Operación</th>
-              <th scope="col" className={`${HEADER_CLASS} max-sm:hidden`}>Socio sugerido</th>
+              <th scope="col" className={`${HEADER_CLASS} max-sm:hidden`}>Socio</th>
               <th scope="col" className={`${HEADER_CLASS} w-40`}>Estado</th>
             </>
           }

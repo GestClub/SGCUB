@@ -141,6 +141,7 @@ def approve_receipt(
 
         for voucher in vouchers:
             enqueue_chat_receipt(voucher, receipt.telefono, receipt.mensaje.persona)
+    receipt.socios.set({voucher.pago.movimiento.cuenta_corriente.socio_id for voucher in vouchers})
     receipt.estado = EstadoComprobanteTransferencia.APROBADO
     receipt.resuelto_por = user
     receipt.resuelto_en = timezone.now()
@@ -148,13 +149,19 @@ def approve_receipt(
     return receipt, vouchers
 
 
-def reject_receipt(receipt_id, reason, amount, operation_date, operation_number="", user=None):
+def reject_receipt(receipt_id, reason, amount, operation_date, operation_number="", user=None, socio_ids=()):
+    from padron.models import Socio
+
     reason = (reason or "").strip()
     if not reason:
         raise ApprovalError("Ingresá el motivo del rechazo.")
+    socio_ids = set(socio_ids)
+    if Socio.objects.filter(pk__in=socio_ids).count() != len(socio_ids):
+        raise ApprovalError("Uno de los socios elegidos no existe.")
     with transaction.atomic():
         receipt = lock_pending(receipt_id)
         apply_operation_data(receipt, amount, operation_date, operation_number)
+        receipt.socios.set(socio_ids)
         receipt.estado = EstadoComprobanteTransferencia.RECHAZADO
         receipt.motivo_rechazo = reason[:300]
         receipt.resuelto_por = user

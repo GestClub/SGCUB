@@ -7057,6 +7057,19 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		notify_receipt_rejection(self.receipt.pk, client=client)
 		self.assertIn("*Motivo:* El monto no coincide", client.send_text.call_args.args[1])
 
+	def test_resolved_receipts_keep_the_chosen_socio(self):
+		self.assertEqual(self.reject(socio_ids=[self.socio.pk]).status_code, 200)
+		response = self.client.get(reverse("whatsapp-comprobante-detalle", args=[self.receipt.pk]))
+		self.assertEqual([item["socio_id"] for item in response.data["socios"]], [self.socio.pk])
+		self.assertEqual(self.reject().status_code, 400)
+
+	def test_approval_keeps_the_socio(self):
+		response = self.approve()
+		self.assertEqual([item["socio_id"] for item in response.data["socios"]], [self.socio.pk])
+
+	def test_rejection_with_an_unknown_socio_fails(self):
+		self.assertEqual(self.reject(socio_ids=[999999]).status_code, 400)
+
 	def test_rejection_without_notification_sends_nothing(self):
 		from unittest.mock import patch
 
