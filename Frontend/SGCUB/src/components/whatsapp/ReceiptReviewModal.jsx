@@ -477,7 +477,7 @@ function ReviewForm({ receipt, onResolved }) {
             </div>
             <button type="button" onClick={approve} disabled={busy || allocation.loading} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">check</span>
-              {busy ? 'Registrando pago...' : 'Aprobar y registrar el pago'}
+              {busy ? 'Registrando pago...' : 'Registrar pago'}
             </button>
           </div>
         </>
@@ -509,8 +509,8 @@ export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, o
       >
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           <div className="flex flex-col gap-4 lg:sticky lg:top-0 lg:self-start">
-            <ReceiptFilePreview receipt={receipt} />
             <Observations items={receipt.observaciones} />
+            <ReceiptFilePreview receipt={receipt} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-variant/30 px-4 py-3">
