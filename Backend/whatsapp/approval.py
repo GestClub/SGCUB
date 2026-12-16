@@ -46,7 +46,6 @@ def audit_entity(receipt):
     return AuditEntity(EntidadAuditoriaChoices.COMPROBANTE_WHATSAPP, receipt.pk, f"WhatsApp #{receipt.pk}")
 
 
-@transaction.atomic
 def ensure_not_approved_before(receipt, amount):
     if not receipt.numero_operacion:
         return
@@ -65,6 +64,7 @@ def ensure_not_approved_before(receipt, amount):
         )
 
 
+@transaction.atomic
 def approve_receipt(receipt_id, socio_id, cuota_ids, amount, payment_method="", note="", user=None, corrections=None):
     receipt = lock_pending(receipt_id)
     for field in ("fecha_operacion", "numero_operacion"):

@@ -5,7 +5,7 @@ from datetime import date
 from unittest.mock import MagicMock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
@@ -415,6 +415,14 @@ class SendServiceTest(TestCase):
         self.assertEqual(record.estado, EstadoMensaje.FALLIDO)
         self.assertEqual(record.error_codigo, "131026")
         self.assertEqual(record.plantilla, template)
+
+
+class ApprovalTransactionTest(TransactionTestCase):
+    def test_approval_runs_in_its_own_transaction(self):
+        from .approval import ApprovalError, approve_receipt
+
+        with self.assertRaisesMessage(ApprovalError, "El comprobante no existe."):
+            approve_receipt(999, 1, [1], "1000.00")
 
 
 class DocumentDetailTest(TestCase):
