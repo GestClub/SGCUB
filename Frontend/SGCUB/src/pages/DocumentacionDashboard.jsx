@@ -150,7 +150,7 @@ export default function DocumentacionDashboard() {
                   ? 'No hay jugadores activos inhabilitados para avisar'
                   : 'Prepara un email para los jugadores activos inhabilitados'}
               >
-                Avisar por email a inhabilitados{disabledPlayers.length > 0 && ` (${disabledPlayers.length})`}
+                Notificar inhabilitados{disabledPlayers.length > 0 && ` (${disabledPlayers.length})`}
               </PrimaryButton>
               <ExportMenu
                 disabled={!resumen || exportableRows.length === 0}
