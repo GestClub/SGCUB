@@ -1068,13 +1068,12 @@ class InboundReceiptTest(TestCase):
         self.assertEqual(receipt_channel_text(configuration), "")
 
     def test_files_the_reader_does_not_recognize_go_to_manual_review(self):
-        from .inbound import NOT_RECEIPT_WARNING
         from .models import EstadoComprobanteTransferencia
 
         receipt = self.process(self.inbound(), self.reader(is_receipt=False, amount=None))
 
         self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
-        self.assertEqual(receipt.advertencias[0], NOT_RECEIPT_WARNING)
+        self.assertEqual(receipt.advertencias, [])
         self.assertEqual(self.replies(), ["¡Hola! Recibimos tu comprobante."])
 
     def test_receipt_without_amount_goes_to_manual_review(self):

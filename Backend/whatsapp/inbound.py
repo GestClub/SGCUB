@@ -53,7 +53,6 @@ CHAT_RECEIPT_TEXTS = {
     CanalReciboChoices.WHATSAPP: "por WhatsApp",
     CanalReciboChoices.NINGUNO: "por este medio",
 }
-NOT_RECEIPT_WARNING = "La lectura automática no reconoció un comprobante en el archivo: revisalo o marcalo como «No es un comprobante»"
 NO_AMOUNT_WARNING = "La lectura automática no encontró el monto: cargalo leyendo el comprobante"
 
 ACTIVE_STATES = [
@@ -319,9 +318,7 @@ def leave_for_manual_review(receipt, configuration, client, notify=True):
 
 
 def reading_warnings(data):
-    if not data.is_receipt:
-        return [NOT_RECEIPT_WARNING]
-    if data.amount is None:
+    if data.is_receipt and data.amount is None:
         return [NO_AMOUNT_WARNING]
     return []
 
