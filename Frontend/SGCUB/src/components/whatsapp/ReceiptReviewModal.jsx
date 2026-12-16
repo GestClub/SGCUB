@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Checkbox, Modal, TextInput, Textarea } from '@mantine/core'
-import { approveWhatsAppReceipt, getWhatsAppReceiptCuotas, rejectWhatsAppReceipt } from '../../api/whatsapp'
+import { Checkbox, Modal, Textarea } from '@mantine/core'
+import { approveWhatsAppReceipt, getWhatsAppReceiptAllocation, rejectWhatsAppReceipt } from '../../api/whatsapp'
 import ComprobanteDetailModal from '../finanzas/ComprobanteDetailModal'
-import { SECONDARY_BUTTON_CLASS, SUBMIT_BUTTON_CLASS } from '../finanzas/formParts'
+import { AmountInput, SECONDARY_BUTTON_CLASS, SUBMIT_BUTTON_CLASS } from '../finanzas/formParts'
 import SocioPicker from '../finanzas/SocioPicker'
 import { formatAmount, formatDate, formatReceiptPhone, getErrorMessage } from '../personas/format'
 import { LineSkeletons, SkeletonStatus } from '../shared/Skeleton'
 import StatusBadge from '../shared/StatusBadge'
 import { formatPeriod } from '../shared/periodFormat'
+import { claseInput } from '../socios/socioForm'
+import { Campo } from '../socios/SocioFormFields'
 import ReceiptFilePreview from './ReceiptFilePreview'
-import { amountInput, amountValue, isPending, receiptBadge, senderName } from './whatsappReceipts'
+import { amountValue, isPending, receiptBadge, senderName, todayInput } from './whatsappReceipts'
+
+const voucherNumber = (numero) => String(numero).padStart(8, '0')
 
 function DataLine({ label, children }) {
   return (
@@ -20,264 +24,427 @@ function DataLine({ label, children }) {
   )
 }
 
-function Warnings({ items }) {
-  if (!items?.length) return null
+function Notice({ icon = 'warning', children }) {
   return (
-    <ul className="flex flex-col gap-1 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
-      {items.map((item) => (
-        <li key={item} className="flex items-start gap-2">
-          <span className="material-symbols-outlined shrink-0 text-amber-700" style={{ fontSize: 18 }} aria-hidden="true">warning</span>
-          {item}
-        </li>
-      ))}
-    </ul>
+    <p className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+      <span className="material-symbols-outlined shrink-0 text-amber-700" style={{ fontSize: 18 }} aria-hidden="true">{icon}</span>
+      {children}
+    </p>
   )
 }
 
-function SocioChoice({ suggestions, selected, onSelect }) {
-  const [searching, setSearching] = useState(suggestions.length === 0)
+function Warnings({ items }) {
+  if (!items?.length) return null
+  return (
+    <div className="flex flex-col gap-1">
+      {items.map((item) => <Notice key={item}>{item}</Notice>)}
+    </div>
+  )
+}
+
+function Observations({ items }) {
+  if (!items?.length) return null
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-sm font-semibold text-on-surface">Observaciones del remitente</p>
+      <ul className="flex flex-col gap-1.5">
+        {items.map((text, index) => (
+          <li key={index} className="whitespace-pre-line rounded-lg border-l-4 border-primary/50 bg-surface-container-low px-3 py-2 text-sm text-on-surface">
+            {text}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function OperationFields({ amount, onAmountChange, date, onDateChange, number, onNumberChange, showErrors, disabled }) {
+  const amountError = showErrors && !amountValue(amount) ? 'Ingresá el monto.' : ''
+  const dateError = showErrors && !date ? 'Ingresá la fecha.' : ''
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <Campo id="comprobante-monto" label="Monto" requerido error={amountError}>
+        <AmountInput id="comprobante-monto" value={amount} onChange={onAmountChange} invalid={Boolean(amountError)} disabled={disabled} />
+      </Campo>
+      <Campo id="comprobante-fecha" label="Fecha de operación" requerido error={dateError}>
+        <input
+          id="comprobante-fecha"
+          type="date"
+          value={date}
+          onChange={(event) => onDateChange(event.target.value)}
+          aria-invalid={Boolean(dateError) || undefined}
+          className={claseInput(Boolean(dateError))}
+          disabled={disabled}
+        />
+      </Campo>
+      <Campo id="comprobante-numero" label="N° de operación" opcional>
+        <input
+          id="comprobante-numero"
+          type="text"
+          maxLength={100}
+          value={number}
+          onChange={(event) => onNumberChange(event.target.value)}
+          className={claseInput(false)}
+          disabled={disabled}
+        />
+      </Campo>
+    </div>
+  )
+}
+
+function SuggestionOption({ suggestion, active, multiple, onToggle }) {
+  return (
+    <button
+      type="button"
+      role={multiple ? 'checkbox' : 'radio'}
+      aria-checked={active}
+      onClick={onToggle}
+      className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${active ? 'border-primary bg-primary-fixed/20' : 'border-outline-variant/40 hover:bg-surface-container-low'}`}
+    >
+      <span className="material-symbols-outlined shrink-0 text-primary" style={{ fontSize: 20 }} aria-hidden="true">
+        {multiple ? (active ? 'check_box' : 'check_box_outline_blank') : (active ? 'radio_button_checked' : 'radio_button_unchecked')}
+      </span>
+      <span className="flex flex-col gap-0.5">
+        <span className="font-semibold text-on-surface">{suggestion.nombre}</span>
+        <span className="text-sm text-on-surface-variant">{suggestion.motivos.join(' · ')}</span>
+      </span>
+    </button>
+  )
+}
+
+function SocioSelection({ suggestions, selected, onChange, multiple, onMultipleChange, showErrors, disabled }) {
+  const phoneMatches = suggestions.filter((suggestion) => suggestion.por_telefono)
+  const [searching, setSearching] = useState(phoneMatches.length === 0)
+  const isSelected = (socioId) => selected.some((socio) => socio.socio_id === socioId)
+  const extraSelected = selected.filter((socio) => !suggestions.some((suggestion) => suggestion.socio_id === socio.socio_id))
+
+  const choose = (socio) => {
+    if (isSelected(socio.socio_id)) {
+      onChange(selected.filter((item) => item.socio_id !== socio.socio_id))
+      return
+    }
+    onChange(multiple ? [...selected, socio] : [socio])
+  }
+
+  const toggleMultiple = (checked) => {
+    onMultipleChange(checked)
+    if (!checked && selected.length > 1) onChange(selected.slice(0, 1))
+  }
+
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-sm font-semibold text-on-surface">Socio</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-on-surface">
+          {multiple ? 'Socios o jugadores' : 'Socio o jugador'}<span className="text-error font-bold"> *</span>
+        </p>
+        <Checkbox
+          label="El pago corresponde a más de un socio"
+          checked={multiple}
+          onChange={(event) => toggleMultiple(event.currentTarget.checked)}
+          disabled={disabled}
+        />
+      </div>
+      {phoneMatches.length === 0 && (
+        <Notice icon="person_search">El número que envió el comprobante no está asociado a ningún socio, jugador ni familiar. Buscá a quién imputarle el pago.</Notice>
+      )}
+      {phoneMatches.length > 1 && (
+        <p className="text-sm text-on-surface-variant">El número es de un familiar asociado a varios socios o jugadores. Elegí a quién corresponde el pago.</p>
+      )}
       {suggestions.length > 0 && (
-        <div role="radiogroup" aria-label="Socios sugeridos" className="flex flex-col gap-1.5">
-          {suggestions.map((suggestion) => {
-            const active = selected?.socio_id === suggestion.socio_id
-            return (
-              <button
-                key={suggestion.socio_id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => onSelect({ socio_id: suggestion.socio_id, nombre: suggestion.nombre })}
-                className={`flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${active ? 'border-primary bg-primary-fixed/20' : 'border-outline-variant/40 hover:bg-surface-container-low'}`}
-              >
-                <span className="font-semibold text-on-surface">{suggestion.nombre}</span>
-                <span className="text-sm text-on-surface-variant">{suggestion.motivos.join(' · ')}</span>
-              </button>
-            )
-          })}
+        <div role={multiple ? 'group' : 'radiogroup'} aria-label="Socios sugeridos" className="flex flex-col gap-1.5">
+          {suggestions.map((suggestion) => (
+            <SuggestionOption
+              key={suggestion.socio_id}
+              suggestion={suggestion}
+              multiple={multiple}
+              active={isSelected(suggestion.socio_id)}
+              onToggle={() => choose({ socio_id: suggestion.socio_id, nombre: suggestion.nombre })}
+            />
+          ))}
         </div>
       )}
-      {selected && !suggestions.some((suggestion) => suggestion.socio_id === selected.socio_id) && (
-        <p className="rounded-lg border border-primary bg-primary-fixed/20 px-3 py-2 font-semibold text-on-surface">{selected.nombre}</p>
+      {extraSelected.length > 0 && (
+        <ul className="flex flex-col gap-1.5">
+          {extraSelected.map((socio) => (
+            <li key={socio.socio_id} className="flex items-center justify-between gap-2 rounded-lg border border-primary bg-primary-fixed/20 px-3 py-2">
+              <span className="font-semibold text-on-surface">{socio.nombre}</span>
+              <button
+                type="button"
+                onClick={() => choose(socio)}
+                aria-label={`Quitar a ${socio.nombre}`}
+                className="flex items-center rounded-md p-1 text-on-surface-variant hover:bg-surface-container cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: 18 }} aria-hidden="true">close</span>
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
       {searching ? (
         <SocioPicker
           compact
           includeInactive
           onSelect={(socio) => {
-            onSelect({ socio_id: socio.socio_id, nombre: `${socio.nombre} ${socio.apellido}`.trim() })
-            setSearching(false)
+            const option = { socio_id: socio.socio_id, nombre: `${socio.nombre} ${socio.apellido}`.trim() }
+            if (!isSelected(option.socio_id)) choose(option)
+            if (phoneMatches.length > 0) setSearching(false)
           }}
         />
       ) : (
-        <button type="button" onClick={() => setSearching(true)} className="self-start text-sm font-semibold text-primary hover:underline cursor-pointer">
-          Buscar otro socio
+        <button type="button" onClick={() => setSearching(true)} disabled={disabled} className="self-start text-sm font-semibold text-primary hover:underline cursor-pointer">
+          {multiple ? 'Agregar otro socio' : 'Buscar otro socio'}
         </button>
       )}
+      {showErrors && selected.length === 0 && <p className="text-sm text-error font-medium">Elegí a quién imputarle el pago.</p>}
     </div>
   )
 }
 
-function useSocioCuotas(socioId, amount) {
-  const [state, setState] = useState({ key: '', cuotas: null, suggested: [], error: '' })
-  const key = socioId ? `${socioId}|${amount}` : ''
+function useAllocation(socioIds, amount) {
+  const key = socioIds.length > 0 && amount ? `${socioIds.join(',')}|${amount}` : ''
+  const [state, setState] = useState({ key: '', data: null, error: '' })
 
   useEffect(() => {
-    if (!socioId) return undefined
+    if (!key) return undefined
     let active = true
-    getWhatsAppReceiptCuotas(socioId, amount)
-      .then((data) => active && setState({ key: `${socioId}|${amount}`, cuotas: data.cuotas, suggested: data.sugeridas, error: '' }))
-      .catch(() => active && setState({ key: `${socioId}|${amount}`, cuotas: [], suggested: [], error: 'No se pudieron cargar las cuotas del socio.' }))
+    const [ids, value] = key.split('|')
+    const timer = setTimeout(() => {
+      getWhatsAppReceiptAllocation(ids.split(','), value)
+        .then((data) => active && setState({ key, data, error: '' }))
+        .catch((requestError) => active && setState({ key, data: null, error: getErrorMessage(requestError, 'No se pudo calcular la imputación.') }))
+    }, 300)
     return () => {
       active = false
+      clearTimeout(timer)
     }
-  }, [socioId, amount])
+  }, [key])
 
-  return state.key === key ? state : { key, cuotas: null, suggested: [], error: '' }
+  if (!key) return { data: null, error: '', loading: false }
+  if (state.key !== key) return { data: null, error: '', loading: true }
+  return { data: state.data, error: state.error, loading: false }
 }
 
-function CuotaChoice({ socioId, amount, selectedIds, onChange }) {
-  const { cuotas, suggested, error } = useSocioCuotas(socioId, amount)
-
-  useEffect(() => {
-    if (cuotas) onChange(suggested)
-  }, [cuotas, suggested, onChange])
-
-  if (!socioId) return null
+function AllocationPreview({ allocation, multiple }) {
+  const { data, error, loading } = allocation
   if (error) return <p role="alert" className="text-sm text-error">{error}</p>
-  if (!cuotas) {
+  if (loading) {
     return (
-      <SkeletonStatus label="Cargando las cuotas del socio...">
+      <SkeletonStatus label="Calculando la imputación...">
         <LineSkeletons count={2} className="flex flex-col gap-2" />
       </SkeletonStatus>
     )
   }
-  if (cuotas.length === 0) return <p className="text-sm text-on-surface-variant">El socio no tiene cuotas impagas.</p>
-
-  const selectedTotal = cuotas.filter((cuota) => selectedIds.includes(cuota.cuota_id)).reduce((sum, cuota) => sum + Number(cuota.pendiente), 0)
-  const toggle = (cuotaId) => onChange(selectedIds.includes(cuotaId) ? selectedIds.filter((id) => id !== cuotaId) : [...selectedIds, cuotaId])
+  if (!data) return null
+  const surplus = Number(data.sobrante)
 
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-sm font-semibold text-on-surface">Cuotas a imputar</p>
+      <p className="text-sm font-semibold text-on-surface">Se va a imputar</p>
       <ul className="flex flex-col divide-y divide-outline-variant/20 rounded-lg border border-outline-variant/30">
-        {cuotas.map((cuota) => (
-          <li key={cuota.cuota_id} className="flex items-center justify-between gap-3 px-3 py-2">
-            <Checkbox
-              label={formatPeriod(cuota.periodo)}
-              checked={selectedIds.includes(cuota.cuota_id)}
-              onChange={() => toggle(cuota.cuota_id)}
-            />
-            <span className="text-sm tabular-nums text-on-surface-variant">{formatAmount(cuota.pendiente)}</span>
+        {data.socios.map((part) => (
+          <li key={part.socio_id} className="flex flex-col gap-1 px-3 py-2">
+            {multiple && (
+              <div className="flex justify-between gap-3">
+                <span className="font-semibold text-on-surface">{part.nombre}</span>
+                <span className="font-semibold tabular-nums text-on-surface">{formatAmount(part.monto)}</span>
+              </div>
+            )}
+            {part.cuotas.length === 0 ? (
+              <p className="text-sm text-on-surface-variant">No se le imputa ninguna cuota.</p>
+            ) : (
+              part.cuotas.map((cuota) => (
+                <div key={cuota.cuota_id} className="flex flex-wrap justify-between gap-x-3 text-sm">
+                  <span className="text-on-surface">
+                    {formatPeriod(cuota.periodo)}
+                    <span className="text-on-surface-variant">{cuota.completa ? ' · completa' : ' · pago parcial'}</span>
+                  </span>
+                  <span className="tabular-nums text-on-surface-variant">
+                    {cuota.completa ? formatAmount(cuota.aplicado) : `${formatAmount(cuota.aplicado)} de ${formatAmount(cuota.pendiente)}`}
+                  </span>
+                </div>
+              ))
+            )}
           </li>
         ))}
       </ul>
-      <p className="text-sm text-on-surface-variant">Saldo de las cuotas elegidas: <strong className="text-on-surface">{formatAmount(selectedTotal)}</strong></p>
-    </div>
-  )
-}
-
-function ResolvedSummary({ receipt, onShowVoucher }) {
-  return (
-    <div className="flex flex-col gap-3">
-      {receipt.estado === 'APROBADO' ? (
-        <>
-          <p className="text-base text-on-surface">
-            Aprobado por {receipt.resuelto_por_nombre || 'el sistema'} el {formatDate(receipt.resuelto_en)}
-            {receipt.recibo && <> como recibo N° <strong>{String(receipt.recibo.numero).padStart(8, '0')}</strong></>}.
-          </p>
-          {receipt.recibo && (
-            <button type="button" onClick={onShowVoucher} className={`${SECONDARY_BUTTON_CLASS} self-start`}>
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">receipt</span>
-              Ver recibo
-            </button>
-          )}
-        </>
-      ) : (
-        <p className="text-base text-on-surface">
-          Rechazado por {receipt.resuelto_por_nombre || 'el sistema'} el {formatDate(receipt.resuelto_en)}. Motivo: {receipt.motivo_rechazo}
+      {surplus > 0 && (
+        <p role="alert" className="text-sm text-error font-medium">
+          El monto supera la deuda {multiple ? 'de los socios elegidos' : 'del socio'} por {formatAmount(surplus)}. Revisá el monto o agregá otro socio.
         </p>
       )}
     </div>
   )
 }
 
+function ResolvedSummary({ receipt, onShowVoucher }) {
+  const vouchers = receipt.recibos || []
+  if (receipt.estado !== 'APROBADO') {
+    return (
+      <p className="text-base text-on-surface">
+        Rechazado por {receipt.resuelto_por_nombre || 'el sistema'} el {formatDate(receipt.resuelto_en)}. Motivo: {receipt.motivo_rechazo}
+      </p>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-base text-on-surface">
+        Aprobado por {receipt.resuelto_por_nombre || 'el sistema'} el {formatDate(receipt.resuelto_en)}.
+      </p>
+      {vouchers.length > 0 && (
+        <ul className="flex flex-col divide-y divide-outline-variant/20 rounded-lg border border-outline-variant/30">
+          {vouchers.map((voucher) => (
+            <li key={voucher.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <span className="flex flex-col">
+                <span className="text-on-surface">Recibo N° <strong>{voucherNumber(voucher.numero)}</strong></span>
+                <span className="text-sm text-on-surface-variant">{voucher.socio} · {formatAmount(voucher.monto)}</span>
+              </span>
+              <button type="button" onClick={() => onShowVoucher(voucher.id)} className={SECONDARY_BUTTON_CLASS}>
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">receipt</span>
+                Ver recibo
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+const initialSelection = (suggestions) => {
+  const phoneMatches = suggestions.filter((suggestion) => suggestion.por_telefono)
+  return phoneMatches.length === 1 ? [{ socio_id: phoneMatches[0].socio_id, nombre: phoneMatches[0].nombre }] : []
+}
+
 function ReviewForm({ receipt, onResolved }) {
-  const [amount, setAmount] = useState(amountInput(receipt.monto))
-  const [operationDate, setOperationDate] = useState(receipt.fecha_operacion || '')
+  const [amount, setAmount] = useState(amountValue(receipt.monto))
+  const [operationDate, setOperationDate] = useState(receipt.fecha_operacion || todayInput())
   const [operationNumber, setOperationNumber] = useState(receipt.numero_operacion || '')
-  const [socio, setSocio] = useState(receipt.socios_sugeridos[0] ? { socio_id: receipt.socios_sugeridos[0].socio_id, nombre: receipt.socios_sugeridos[0].nombre } : null)
-  const [cuotaIds, setCuotaIds] = useState([])
+  const [multiple, setMultiple] = useState(false)
+  const [socios, setSocios] = useState(() => initialSelection(receipt.socios_sugeridos))
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
+  const [showErrors, setShowErrors] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const amountText = amountValue(amount)
+  const socioIds = useMemo(() => socios.map((socio) => socio.socio_id), [socios])
+  const allocation = useAllocation(socioIds, amountText)
+  const operationReady = Boolean(amountText && operationDate)
+  const operationData = { monto: amountText, fecha_operacion: operationDate, numero_operacion: operationNumber.trim() }
 
-  const approve = async () => {
+  const submit = async (request, fallback) => {
     setBusy(true)
     setError('')
     try {
-      onResolved(await approveWhatsAppReceipt(receipt.id, {
-        socio_id: socio.socio_id,
-        cuota_ids: cuotaIds,
-        monto: amountText,
-        fecha_operacion: operationDate || null,
-        numero_operacion: operationNumber.trim(),
-      }))
+      onResolved(await request())
     } catch (requestError) {
-      setError(getErrorMessage(requestError, 'No se pudo aprobar el comprobante.'))
+      setError(getErrorMessage(requestError, fallback))
     } finally {
       setBusy(false)
     }
   }
 
-  const reject = async () => {
-    setBusy(true)
-    setError('')
-    try {
-      onResolved(await rejectWhatsAppReceipt(receipt.id, reason.trim()))
-    } catch (requestError) {
-      setError(getErrorMessage(requestError, 'No se pudo rechazar el comprobante.'))
-    } finally {
-      setBusy(false)
-    }
+  const approve = () => {
+    setShowErrors(true)
+    if (!operationReady || socios.length === 0 || !allocation.data || Number(allocation.data.sobrante) > 0) return
+    submit(() => approveWhatsAppReceipt(receipt.id, { ...operationData, socio_ids: socioIds }), 'No se pudo aprobar el comprobante.')
   }
 
-  if (rejecting) {
-    return (
-      <div className="flex flex-col gap-3">
-        <Textarea
-          label="Motivo del rechazo"
-          description="Si está activado en Configuración, se le avisa al remitente por WhatsApp."
-          required
-          autosize
-          minRows={3}
-          maxLength={300}
-          value={reason}
-          onChange={(event) => setReason(event.currentTarget.value)}
-          disabled={busy}
-        />
-        {error && <p role="alert" className="text-sm text-error">{error}</p>}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <button type="button" onClick={() => setRejecting(false)} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>Volver</button>
-          <button type="button" onClick={reject} disabled={busy || !reason.trim()} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>
-            {busy ? 'Rechazando...' : 'Rechazar comprobante'}
-          </button>
-        </div>
-      </div>
-    )
+  const reject = () => {
+    setShowErrors(true)
+    if (!operationReady || !reason.trim()) return
+    submit(() => rejectWhatsAppReceipt(receipt.id, { ...operationData, motivo: reason.trim() }), 'No se pudo rechazar el comprobante.')
   }
 
   return (
     <div className="flex flex-col gap-4">
       <Warnings items={receipt.advertencias} />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <TextInput label="Monto" required inputMode="decimal" value={amount} onChange={(event) => setAmount(event.currentTarget.value)} error={amount && !amountText ? 'Monto inválido' : undefined} disabled={busy} />
-        <TextInput label="Fecha de operación" type="date" value={operationDate} onChange={(event) => setOperationDate(event.currentTarget.value)} disabled={busy} />
-        <TextInput label="N° de operación" maxLength={100} value={operationNumber} onChange={(event) => setOperationNumber(event.currentTarget.value)} disabled={busy} />
-      </div>
+      <OperationFields
+        amount={amount}
+        onAmountChange={setAmount}
+        date={operationDate}
+        onDateChange={setOperationDate}
+        number={operationNumber}
+        onNumberChange={setOperationNumber}
+        showErrors={showErrors}
+        disabled={busy}
+      />
       <div className="flex flex-col gap-1 rounded-lg bg-surface-container-low px-3 py-2">
         <DataLine label="Ordenante">{receipt.nombre_origen}</DataLine>
         <DataLine label="CUIT">{receipt.cuit_origen}</DataLine>
         <DataLine label="Banco o billetera">{receipt.banco_origen}</DataLine>
         <DataLine label="Cuenta de destino">{receipt.cuenta_destino}</DataLine>
       </div>
-      <SocioChoice suggestions={receipt.socios_sugeridos} selected={socio} onSelect={setSocio} />
-      <CuotaChoice socioId={socio?.socio_id} amount={amountText} selectedIds={cuotaIds} onChange={setCuotaIds} />
-      {error && <p role="alert" className="text-sm text-error">{error}</p>}
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <button type="button" onClick={() => setRejecting(true)} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>
-          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">block</span>
-          Rechazar
-        </button>
-        <button type="button" onClick={approve} disabled={busy || !socio || cuotaIds.length === 0 || !amountText} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>
-          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">check</span>
-          {busy ? 'Registrando pago...' : 'Aprobar y registrar el pago'}
-        </button>
-      </div>
+      {rejecting ? (
+        <>
+          <Textarea
+            label="Motivo del rechazo"
+            description="Si está activado en Configuración, se le avisa al remitente por WhatsApp."
+            required
+            autosize
+            minRows={3}
+            maxLength={300}
+            value={reason}
+            onChange={(event) => setReason(event.currentTarget.value)}
+            error={showErrors && !reason.trim() ? 'Ingresá el motivo del rechazo.' : undefined}
+            disabled={busy}
+          />
+          {error && <p role="alert" className="text-sm text-error">{error}</p>}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => { setRejecting(false); setShowErrors(false) }} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>Volver</button>
+            <button type="button" onClick={reject} disabled={busy} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>
+              {busy ? 'Rechazando...' : 'Rechazar comprobante'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <SocioSelection
+            suggestions={receipt.socios_sugeridos}
+            selected={socios}
+            onChange={setSocios}
+            multiple={multiple}
+            onMultipleChange={setMultiple}
+            showErrors={showErrors}
+            disabled={busy}
+          />
+          <AllocationPreview allocation={allocation} multiple={multiple} />
+          {error && <p role="alert" className="text-sm text-error">{error}</p>}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => { setRejecting(true); setShowErrors(false) }} disabled={busy} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">block</span>
+              Rechazar
+            </button>
+            <button type="button" onClick={approve} disabled={busy || allocation.loading} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">check</span>
+              {busy ? 'Registrando pago...' : 'Aprobar y registrar el pago'}
+            </button>
+          </div>
+        </>
+      )}
     </div>
   )
 }
 
 export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, onResolved }) {
   const [receipt, setReceipt] = useState(initialReceipt)
-  const [showVoucher, setShowVoucher] = useState(false)
+  const [voucherId, setVoucherId] = useState(null)
   const sender = useMemo(() => [senderName(receipt), receipt.telefono && formatReceiptPhone(`+${receipt.telefono}`)].filter(Boolean).join(' · '), [receipt])
 
   const resolved = (updated) => {
     setReceipt(updated)
     onResolved(updated)
-    if (updated.recibo) setShowVoucher(true)
+    if (updated.recibos?.length === 1) setVoucherId(updated.recibos[0].id)
   }
 
   return (
     <>
       <Modal opened onClose={onClose} title={`Comprobante recibido por WhatsApp #${receipt.id}`} size="xl" centered>
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <ReceiptFilePreview receipt={receipt} />
+          <div className="flex flex-col gap-4">
+            <ReceiptFilePreview receipt={receipt} />
+            <Observations items={receipt.observaciones} />
+          </div>
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm text-on-surface-variant">{sender}</p>
@@ -286,13 +453,13 @@ export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, o
             {isPending(receipt) ? (
               <ReviewForm receipt={receipt} onResolved={resolved} />
             ) : (
-              <ResolvedSummary receipt={receipt} onShowVoucher={() => setShowVoucher(true)} />
+              <ResolvedSummary receipt={receipt} onShowVoucher={setVoucherId} />
             )}
           </div>
         </div>
       </Modal>
-      {showVoucher && receipt.recibo && (
-        <ComprobanteDetailModal comprobanteId={receipt.recibo.id} opened onClose={() => setShowVoucher(false)} readOnly zIndex={300} />
+      {voucherId && (
+        <ComprobanteDetailModal comprobanteId={voucherId} opened onClose={() => setVoucherId(null)} readOnly zIndex={300} />
       )}
     </>
   )

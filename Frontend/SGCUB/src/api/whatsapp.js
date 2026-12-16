@@ -47,8 +47,8 @@ export const getWhatsAppReceiptFile = async (id) => {
   return response.data
 }
 
-export const getWhatsAppReceiptCuotas = async (socio, monto) => {
-  const response = await api.get(`${whatsappEndpoint}comprobantes/cuotas/`, { params: { socio, monto } })
+export const getWhatsAppReceiptAllocation = async (socios, monto) => {
+  const response = await api.get(`${whatsappEndpoint}comprobantes/imputacion/`, { params: { socios: socios.join(','), monto } })
   return response.data
 }
 
@@ -57,7 +57,7 @@ export const approveWhatsAppReceipt = async (id, payload) => {
   return response.data
 }
 
-export const rejectWhatsAppReceipt = async (id, motivo) => {
-  const response = await api.post(`${whatsappEndpoint}comprobantes/${id}/rechazar/`, { motivo })
+export const rejectWhatsAppReceipt = async (id, payload) => {
+  const response = await api.post(`${whatsappEndpoint}comprobantes/${id}/rechazar/`, payload)
   return response.data
 }

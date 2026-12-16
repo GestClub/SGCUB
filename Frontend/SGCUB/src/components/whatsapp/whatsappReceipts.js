@@ -32,13 +32,15 @@ export const formatReceivedAt = (iso) => {
   return date.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-export const amountInput = (value) => (value === null || value === undefined ? '' : String(value).replace('.', ','))
-
-export const amountValue = (text) => {
-  const clean = String(text || '').replace(/[^\d,.]/g, '')
-  const normalized = clean.includes(',') ? clean.replace(/\./g, '').replace(',', '.') : clean
-  const amount = Number(normalized)
+export const amountValue = (value) => {
+  const amount = Number(value)
   return Number.isFinite(amount) && amount > 0 ? amount.toFixed(2) : ''
+}
+
+export const todayInput = () => {
+  const now = new Date()
+  const pad = (number) => String(number).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
 export const notifyReceiptsChanged = () => window.dispatchEvent(new CustomEvent(RECEIPTS_CHANGED_EVENT))
