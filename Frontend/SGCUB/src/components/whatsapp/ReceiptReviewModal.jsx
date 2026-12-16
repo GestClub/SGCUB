@@ -4,6 +4,7 @@ import { approveWhatsAppReceipt, discardWhatsAppReceipt, getWhatsAppReceiptAlloc
 import useClubName from '../../hooks/useClubName'
 import { openWhatsAppChat } from '../../utils/whatsapp'
 import ComprobanteDetailModal from '../finanzas/ComprobanteDetailModal'
+import { WhatsAppIcon } from '../finanzas/WhatsAppComprobanteButton'
 import { AmountInput, SECONDARY_BUTTON_CLASS, SUBMIT_BUTTON_CLASS } from '../finanzas/formParts'
 import SocioPicker from '../finanzas/SocioPicker'
 import { formatAmount, formatDate, formatReceiptPhone, getErrorMessage } from '../personas/format'
@@ -324,16 +325,18 @@ function ConversationButton({ phone, clubName }) {
     phone: `+${phone}`,
     message: `¡Hola! Te escribimos de ${clubName} por el comprobante que nos enviaste.`,
   })
+  const title = phone ? `Escribirle por WhatsApp a ${formatReceiptPhone(`+${phone}`)}` : 'El remitente no compartió su número de teléfono'
   return (
     <button
       type="button"
       onClick={open}
       disabled={!phone}
-      title={phone ? undefined : 'El remitente no compartió su número de teléfono'}
-      className={`${SECONDARY_BUTTON_CLASS} shrink-0`}
+      title={title}
+      aria-label={title}
+      className={`inline-flex h-10 min-w-[125px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md px-4 text-base font-semibold text-white transition-colors ${phone ? 'bg-[#25D366] shadow-sm hover:bg-[#20ba5a] cursor-pointer' : 'bg-[#25D366]/40 opacity-60 cursor-not-allowed'}`}
     >
-      <span className="material-symbols-outlined text-[20px]" aria-hidden="true">chat</span>
-      Enviar whats app
+      <WhatsAppIcon className="w-4 h-4 shrink-0" />
+      <span>WhatsApp</span>
     </button>
   )
 }
