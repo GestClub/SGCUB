@@ -9,12 +9,11 @@ import { AmountInput, SECONDARY_BUTTON_CLASS, SUBMIT_BUTTON_CLASS } from '../fin
 import SocioPicker from '../finanzas/SocioPicker'
 import { formatAmount, formatDate, formatReceiptPhone, getErrorMessage } from '../personas/format'
 import { LineSkeletons, SkeletonStatus } from '../shared/Skeleton'
-import StatusBadge from '../shared/StatusBadge'
 import { formatPeriod } from '../shared/periodFormat'
 import { claseInput } from '../socios/socioForm'
 import { Campo } from '../socios/SocioFormFields'
 import ReceiptFilePreview from './ReceiptFilePreview'
-import { amountValue, isPending, receiptBadge, senderName, todayInput } from './whatsappReceipts'
+import { amountValue, isPending, senderName, todayInput } from './whatsappReceipts'
 
 const voucherNumber = (numero) => String(numero).padStart(8, '0')
 
@@ -523,7 +522,9 @@ export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, o
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-variant/30 px-4 py-3">
               <div className="flex min-w-0 flex-col gap-1.5">
                 <p className="truncate text-base font-semibold text-on-surface">{sender}</p>
-                <StatusBadge badge={receiptBadge(receipt)} />
+                {!receipt.persona_nombre && (
+                  <p className="text-sm text-on-surface-variant">Contacto no registrado en la base de datos</p>
+                )}
               </div>
               <ConversationButton phone={receipt.telefono} clubName={clubName} />
             </div>
