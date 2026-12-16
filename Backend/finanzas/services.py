@@ -1322,7 +1322,7 @@ def discount_payment_items(cuotas, discount, socio, user):
 @transaction.atomic
 def register_payment(
     socio_id, cuota_ids, payment_methods, total, note="", user=None, late_fee_waiver=None, credit_note=None,
-    item_discount=None, email_receipt_only=False,
+    item_discount=None, validated_receipt=False,
 ):
     """Registers a payment of cuotas. `credit_note` refunds, in the same operation, the excess of a
     payment reverted to be charged again: {comprobante_id, monto, medio_de_pago, motivo, responsable}.
@@ -1377,7 +1377,7 @@ def register_payment(
             user,
             account=account,
         )
-    notify_payment_receipt(receipt, email_only=email_receipt_only)
+    notify_payment_receipt(receipt, validated=validated_receipt)
     return payment, receipt
 
 
@@ -1387,16 +1387,21 @@ RECEIPT_TASKS = {
 }
 
 
-def notify_payment_receipt(receipt, email_only=False):
+def receipt_channel(configuration, validated=False):
+    return configuration.canal_recibo_pago_validado if validated else configuration.canal_recibo_pago_manual
+
+
+def notify_payment_receipt(receipt, validated=False):
     try:
-        from configuracion.models import ConfiguracionGeneral
+        from configuracion.models import CanalReciboChoices, ConfiguracionGeneral
         from django_q.tasks import async_task
         from whatsapp.queue import notification_channels
 
         configuration = ConfiguracionGeneral.load()
-        if not configuration.notificar_comprobante_pago:
+        channel = receipt_channel(configuration, validated)
+        if channel == CanalReciboChoices.NINGUNO:
             return
-        channels = {"MAIL"} if email_only else notification_channels(configuration.canal_comprobante_pago, configuration)
+        channels = notification_channels(channel, configuration)
         for channel in sorted(channels):
             task = RECEIPT_TASKS[channel]
             transaction.on_commit(lambda task=task: async_task(task, receipt.pk))

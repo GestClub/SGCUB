@@ -16,7 +16,6 @@ export const NOTIFICATION_FIELDS = [
   'notificar_recordatorio_vencimiento',
   'notificar_cuota_vencida',
   'notificar_modificacion_cuota',
-  'notificar_comprobante_pago',
   'notificar_cumpleanos',
   'notificar_documentacion_por_vencer',
 ]
@@ -25,9 +24,10 @@ export const CHANNEL_LABELS = {
   MAIL: 'Email',
   WHATSAPP: 'WhatsApp',
   AMBOS: 'Email y WhatsApp',
+  NINGUNO: 'No enviar',
 }
 
-const CHANNEL_FIELDS = ['canal_comprobante_pago', 'canal_recordatorio_vencimiento', 'canal_documentacion_por_vencer']
+const CHANNEL_FIELDS = ['canal_recibo_pago_manual', 'canal_recibo_pago_validado', 'canal_recordatorio_vencimiento', 'canal_documentacion_por_vencer']
 
 export const GENERAL_FIELD_LABELS = {
   club_nombre: 'Nombre del club',
@@ -40,7 +40,6 @@ export const GENERAL_FIELD_LABELS = {
   notificar_recordatorio_vencimiento: 'Recordatorio antes del vencimiento',
   notificar_cuota_vencida: 'Notificación al cumplirse un vencimiento',
   notificar_modificacion_cuota: 'Notificación de modificaciones en la cuota',
-  notificar_comprobante_pago: 'Envío de comprobantes de pago',
   notificar_cumpleanos: 'Saludos de cumpleaños',
   mensaje_cumpleanos: 'Mensaje de felicitación de cumpleaños',
   dias_recordatorio_vencimiento: 'Días de anticipación del recordatorio',
@@ -48,7 +47,8 @@ export const GENERAL_FIELD_LABELS = {
   email_firma: 'Firma de los mails',
   email_limite_diario: 'Límite de emails en 24 horas',
   email_reserva_critica: 'Emails reservados para comprobantes',
-  canal_comprobante_pago: 'Canal de los comprobantes de pago',
+  canal_recibo_pago_manual: 'Recibo de los pagos registrados manualmente',
+  canal_recibo_pago_validado: 'Recibo de los pagos validados por WhatsApp',
   canal_recordatorio_vencimiento: 'Canal del recordatorio de vencimiento',
   notificar_documentacion_por_vencer: 'Aviso de documentación por vencer',
   dias_notificar_documentacion: 'Días de anticipación del aviso de documentación',

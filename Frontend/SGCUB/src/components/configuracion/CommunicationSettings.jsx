@@ -13,6 +13,12 @@ const CHANNEL_OPTIONS = [
   { value: 'AMBOS', label: 'Email y WhatsApp', needsWhatsApp: true },
 ]
 
+const RECEIPT_CHANNEL_OPTIONS = [
+  { value: 'MAIL', label: 'Por email', needsWhatsApp: false },
+  { value: 'WHATSAPP', label: 'Por WhatsApp', needsWhatsApp: true },
+  { value: 'NINGUNO', label: 'No enviar', needsWhatsApp: false },
+]
+
 const MENSAJE_CUMPLEANOS_DEFAULT = `¡Hola {nombre}!
 
 Desde el {club} te enviamos nuestros saludos en este día tan especial. Esperamos que disfrutes de un muy feliz cumpleaños rodeado de tus seres queridos.
@@ -43,10 +49,13 @@ const NOTIFICATIONS = [
     description: 'Avisa cuando cambia el monto o las fechas de una cuota (becas, descuentos, nueva configuración).',
   },
   {
-    field: 'notificar_comprobante_pago',
-    label: 'Enviar comprobantes de pago',
-    description: 'Envía el comprobante cada vez que se registra un pago.',
-    channelField: 'canal_comprobante_pago',
+    field: 'recibos_de_pago',
+    label: 'Recibos de pago',
+    description: 'Envía el recibo cada vez que se registra un pago, según cómo se registró.',
+    receiptChannels: [
+      { field: 'canal_recibo_pago_manual', label: 'Pagos registrados manualmente' },
+      { field: 'canal_recibo_pago_validado', label: 'Pagos validados (comprobantes de WhatsApp)' },
+    ],
   },
   {
     field: 'notificar_documentacion_por_vencer',
@@ -175,6 +184,45 @@ function ChannelSelect({ option, form, errors, setField, checked, whatsappAvaila
   )
 }
 
+function ReceiptOption({ option, form, errors, setField, whatsappAvailable }) {
+  return (
+    <li className="flex flex-col gap-2 py-2.5">
+      <div className="flex flex-col gap-0.5 pl-7">
+        <p className="text-base font-medium text-on-surface">{option.label}</p>
+        <p className="text-sm text-on-surface-variant">{option.description}</p>
+      </div>
+      <div className="flex flex-wrap items-start gap-4 pl-7">
+        {option.receiptChannels.map((channel) => {
+          const value = form[channel.field] || 'NINGUNO'
+          const fallback = !whatsappAvailable && value === 'WHATSAPP'
+          return (
+            <CompactField
+              key={channel.field}
+              id={channel.field}
+              label={channel.label}
+              error={errors[channel.field] || (fallback ? 'WhatsApp no está habilitado: por ahora sale por email.' : '')}
+            >
+              <CompactSelect
+                id={channel.field}
+                className="w-64"
+                value={value}
+                onChange={(event) => setField(channel.field, event.target.value)}
+                invalid={Boolean(errors[channel.field])}
+              >
+                {RECEIPT_CHANNEL_OPTIONS.map((item) => (
+                  <option key={item.value} value={item.value} disabled={item.needsWhatsApp && !whatsappAvailable && value !== item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </CompactSelect>
+            </CompactField>
+          )
+        })}
+      </div>
+    </li>
+  )
+}
+
 function NotificationOption({ option, form, errors, setField, onOpenBirthdayModal, whatsappAvailable }) {
   const id = `notificacion-${option.field}`
   const checked = Boolean(form[option.field])
@@ -252,7 +300,16 @@ export default function CommunicationSettings({ config }) {
         title="Notificaciones automáticas"
       >
         <ul className="-my-2.5 divide-y divide-outline-variant/20">
-          {NOTIFICATIONS.map((option) => (
+          {NOTIFICATIONS.map((option) => (option.receiptChannels ? (
+            <ReceiptOption
+              key={option.field}
+              option={option}
+              form={form}
+              errors={errors}
+              setField={setField}
+              whatsappAvailable={whatsappAvailable}
+            />
+          ) : (
             <NotificationOption
               key={option.field}
               option={option}
@@ -262,7 +319,7 @@ export default function CommunicationSettings({ config }) {
               onOpenBirthdayModal={() => setBirthdayModalOpen(true)}
               whatsappAvailable={whatsappAvailable}
             />
-          ))}
+          )))}
         </ul>
       </SettingsSection>
 

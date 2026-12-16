@@ -108,7 +108,7 @@ def approve_receipt(
             part_amount,
             note,
             user,
-            email_receipt_only=True,
+            validated_receipt=True,
         )
         receipt.pagos.add(payment)
         vouchers.append(voucher)

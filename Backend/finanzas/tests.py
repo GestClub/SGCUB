@@ -5741,7 +5741,7 @@ class AvisosAutomaticosCuotasTest(PagoTestBase):
 		self.config.dias_recordatorio_vencimiento = 3
 		self.config.notificar_cuota_vencida = True
 		self.config.notificar_modificacion_cuota = True
-		self.config.notificar_comprobante_pago = True
+		self.config.canal_recibo_pago_manual = "MAIL"
 		self.config.save()
 
 	def test_enviar_comprobante_pago_email_adjunta_pdf(self):
@@ -6957,13 +6957,13 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(response.status_code, 400)
 		self.assertIn("más de una vez", response.data["detail"])
 
-	def test_approved_receipt_is_sent_only_by_email(self):
+	def test_approved_receipt_uses_the_validated_payment_channel(self):
 		from unittest.mock import patch
 		from configuracion.models import ConfiguracionGeneral
 		config = ConfiguracionGeneral.load()
 		config.whatsapp_habilitado = True
-		config.notificar_comprobante_pago = True
-		config.canal_comprobante_pago = "WHATSAPP"
+		config.canal_recibo_pago_manual = "WHATSAPP"
+		config.canal_recibo_pago_validado = "MAIL"
 		config.save()
 
 		with patch("django_q.tasks.async_task") as async_task:

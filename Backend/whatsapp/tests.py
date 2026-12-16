@@ -577,40 +577,55 @@ class NotificationChannelsTest(TestCase):
         self.assertEqual(notification_channels("WHATSAPP"), {"WHATSAPP"})
         self.assertEqual(notification_channels("AMBOS"), {"MAIL", "WHATSAPP"})
 
-    def test_payment_receipt_is_dispatched_by_channel(self):
+    def test_manual_payment_receipt_uses_the_manual_channel(self):
         from unittest.mock import patch
 
         from finanzas.services import notify_payment_receipt
 
-        receipt = MagicMock(pk=7)
-        enable_whatsapp(notificar_comprobante_pago=True, canal_comprobante_pago="AMBOS")
-        with patch("django_q.tasks.async_task") as async_task:
-            with self.captureOnCommitCallbacks(execute=True):
-                notify_payment_receipt(receipt)
-        tasks = sorted(call.args[0] for call in async_task.call_args_list)
-        self.assertEqual(tasks, ["finanzas.tasks.enviar_comprobante_pago_email", "whatsapp.tasks.send_payment_receipt"])
-
-    def test_email_only_receipt_ignores_the_whatsapp_channel(self):
-        from unittest.mock import patch
-
-        from finanzas.services import notify_payment_receipt
-
-        enable_whatsapp(notificar_comprobante_pago=True, canal_comprobante_pago="WHATSAPP")
-        with patch("django_q.tasks.async_task") as async_task:
-            with self.captureOnCommitCallbacks(execute=True):
-                notify_payment_receipt(MagicMock(pk=7), email_only=True)
-        tasks = [call.args[0] for call in async_task.call_args_list]
-        self.assertEqual(tasks, ["finanzas.tasks.enviar_comprobante_pago_email"])
-
-    def test_disabled_receipt_notification_sends_nothing(self):
-        from unittest.mock import patch
-
-        from finanzas.services import notify_payment_receipt
-
-        enable_whatsapp(notificar_comprobante_pago=False, canal_comprobante_pago="WHATSAPP")
+        enable_whatsapp(canal_recibo_pago_manual="WHATSAPP", canal_recibo_pago_validado="MAIL")
         with patch("django_q.tasks.async_task") as async_task:
             with self.captureOnCommitCallbacks(execute=True):
                 notify_payment_receipt(MagicMock(pk=7))
+        tasks = [call.args[0] for call in async_task.call_args_list]
+        self.assertEqual(tasks, ["whatsapp.tasks.send_payment_receipt"])
+
+    def test_validated_payment_receipt_uses_the_validated_channel(self):
+        from unittest.mock import patch
+
+        from finanzas.services import notify_payment_receipt
+
+        enable_whatsapp(canal_recibo_pago_manual="WHATSAPP", canal_recibo_pago_validado="MAIL")
+        with patch("django_q.tasks.async_task") as async_task:
+            with self.captureOnCommitCallbacks(execute=True):
+                notify_payment_receipt(MagicMock(pk=7), validated=True)
+        tasks = [call.args[0] for call in async_task.call_args_list]
+        self.assertEqual(tasks, ["finanzas.tasks.enviar_comprobante_pago_email"])
+
+    def test_whatsapp_receipt_goes_by_email_when_whatsapp_is_unavailable(self):
+        from unittest.mock import patch
+
+        from configuracion.models import ConfiguracionGeneral
+        from finanzas.services import notify_payment_receipt
+
+        configuration = ConfiguracionGeneral.load()
+        configuration.canal_recibo_pago_manual = "WHATSAPP"
+        configuration.save()
+        with patch("django_q.tasks.async_task") as async_task:
+            with self.captureOnCommitCallbacks(execute=True):
+                notify_payment_receipt(MagicMock(pk=7))
+        tasks = [call.args[0] for call in async_task.call_args_list]
+        self.assertEqual(tasks, ["finanzas.tasks.enviar_comprobante_pago_email"])
+
+    def test_receipt_not_sent_when_the_channel_is_none(self):
+        from unittest.mock import patch
+
+        from finanzas.services import notify_payment_receipt
+
+        enable_whatsapp(canal_recibo_pago_manual="NINGUNO", canal_recibo_pago_validado="NINGUNO")
+        with patch("django_q.tasks.async_task") as async_task:
+            with self.captureOnCommitCallbacks(execute=True):
+                notify_payment_receipt(MagicMock(pk=7))
+                notify_payment_receipt(MagicMock(pk=8), validated=True)
         async_task.assert_not_called()
 
 

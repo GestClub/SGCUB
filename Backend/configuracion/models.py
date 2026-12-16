@@ -23,6 +23,12 @@ class CanalEnvioChoices(models.TextChoices):
     AMBOS = "AMBOS", "Email y WhatsApp"
 
 
+class CanalReciboChoices(models.TextChoices):
+    MAIL = "MAIL", "Email"
+    WHATSAPP = "WHATSAPP", "WhatsApp"
+    NINGUNO = "NINGUNO", "No enviar"
+
+
 DEFAULT_RECEIPT_REPLY = (
     "¡Gracias! Recibimos tu comprobante por ${monto}. Una vez validado, te enviaremos el recibo a tu correo electrónico."
 )
@@ -63,7 +69,6 @@ class ConfiguracionGeneral(models.Model):
     notificar_recordatorio_vencimiento = models.BooleanField(default=False)
     notificar_cuota_vencida = models.BooleanField(default=False)
     notificar_modificacion_cuota = models.BooleanField(default=False)
-    notificar_comprobante_pago = models.BooleanField(default=False)
     notificar_cumpleanos = models.BooleanField(default=False)
     mensaje_cumpleanos = models.TextField(
         max_length=1500,
@@ -76,7 +81,12 @@ class ConfiguracionGeneral(models.Model):
     email_limite_diario = models.PositiveSmallIntegerField(default=450)
     email_reserva_critica = models.PositiveSmallIntegerField(default=100)
 
-    canal_comprobante_pago = models.CharField(max_length=10, choices=CanalEnvioChoices.choices, default=CanalEnvioChoices.MAIL)
+    canal_recibo_pago_manual = models.CharField(
+        max_length=10, choices=CanalReciboChoices.choices, default=CanalReciboChoices.NINGUNO
+    )
+    canal_recibo_pago_validado = models.CharField(
+        max_length=10, choices=CanalReciboChoices.choices, default=CanalReciboChoices.NINGUNO
+    )
     canal_recordatorio_vencimiento = models.CharField(
         max_length=10, choices=CanalEnvioChoices.choices, default=CanalEnvioChoices.MAIL
     )
