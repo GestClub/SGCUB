@@ -101,6 +101,7 @@ class ConfiguracionGeneral(models.Model):
     whatsapp_limite_diario = models.PositiveIntegerField(default=250)
     whatsapp_reserva_critica = models.PositiveIntegerField(default=50)
     procesar_comprobantes_whatsapp = models.BooleanField(default=False)
+    minutos_espera_respuesta = models.PositiveSmallIntegerField(default=2)
     notificar_rechazo_comprobante = models.BooleanField(default=False)
     mensaje_respuesta_comprobante = models.TextField(max_length=1000, default=DEFAULT_RECEIPT_REPLY)
     mensaje_respuesta_no_comprobante = models.TextField(max_length=1000, default=DEFAULT_NON_RECEIPT_REPLY)

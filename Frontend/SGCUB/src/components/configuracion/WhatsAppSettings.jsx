@@ -11,7 +11,7 @@ export const DEFAULT_NON_RECEIPT_REPLY = 'Este número es exclusivo para recibir
 const REPLY_MESSAGES = {
   mensaje_respuesta_comprobante: {
     title: 'Respuesta al recibir un comprobante',
-    description: 'Se envía apenas llega un comprobante. Si el monto todavía no se cargó, {monto} se quita del mensaje. {via_recibo} dice por dónde llega el recibo según el canal de los pagos validados; si está en "No enviar", se quita la oración que lo contiene. Es un mensaje de servicio: no usa plantilla y entra en el cupo gratuito.',
+    description: 'Se envía al terminar la espera antes de responder, una sola vez aunque lleguen varios comprobantes juntos. Si el monto todavía no se cargó, {monto} se quita del mensaje. {via_recibo} dice por dónde llega el recibo según el canal de los pagos validados; si está en "No enviar", se quita la oración que lo contiene. Es un mensaje de servicio: no usa plantilla y entra en el cupo gratuito.',
     defaultValue: DEFAULT_RECEIPT_REPLY,
     variables: ['{nombre}', '{monto}', '{via_recibo}', '{club}'],
   },
@@ -199,6 +199,24 @@ export default function WhatsAppSettings({ form, errors, setField, whatsapp }) {
               value={form.whatsapp_reserva_critica}
               onChange={(value) => setField('whatsapp_reserva_critica', value)}
               invalid={Boolean(errors.whatsapp_reserva_critica)}
+            />
+          </div>
+        </CompactField>
+        <CompactField
+          id="minutos_espera_respuesta"
+          label="Espera antes de responder"
+          help="Junta los mensajes que la persona manda seguidos (texto y comprobante) y responde una sola vez. Con 0 responde enseguida."
+          error={errors.minutos_espera_respuesta}
+        >
+          <div className="w-28">
+            <IntegerInput
+              id="minutos_espera_respuesta"
+              unit="min"
+              maxLength={2}
+              value={form.minutos_espera_respuesta}
+              onChange={(value) => setField('minutos_espera_respuesta', value)}
+              invalid={Boolean(errors.minutos_espera_respuesta)}
+              disabled={!enabled || !form.procesar_comprobantes_whatsapp}
             />
           </div>
         </CompactField>

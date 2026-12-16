@@ -3,7 +3,7 @@ from rest_framework import serializers
 from comunicaciones.models import EnvioNotificacion
 from comunicaciones.services import full_name
 
-from .inbound import nearby_texts
+from .inbound import observations_of
 from .models import ComprobanteTransferencia, MensajeWhatsApp, PlantillaWhatsApp
 
 
@@ -173,4 +173,4 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
         ]
 
     def get_observaciones(self, receipt):
-        return nearby_texts(receipt.mensaje)
+        return observations_of(receipt)

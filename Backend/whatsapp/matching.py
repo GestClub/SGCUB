@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 
 from documental.services import normalize_text
@@ -14,6 +15,9 @@ PREVIOUS_PAYMENT_SCORE = 50
 OWN_DOCUMENT_SCORE = 40
 FAMILY_DOCUMENT_SCORE = 30
 PAYER_NAME_SCORE = 20
+OBSERVATION_DOCUMENT_SCORE = 45
+OBSERVATION_NAME_SCORE = 40
+DOCUMENT_IN_TEXT = re.compile(r"(?<!\d)(\d{1,2}\.?\d{3}\.?\d{3})(?!\d)")
 MAX_SUGGESTIONS = 5
 
 
@@ -77,6 +81,34 @@ def name_matches(payer_name, persona):
     return bool(person_terms) and person_terms <= payer_terms
 
 
+def documents_in_texts(texts):
+    return {match.replace(".", "") for text in texts for match in DOCUMENT_IN_TEXT.findall(text)}
+
+
+def socios_named_in_texts(texts):
+    terms = set(normalize_text(" ".join(texts)).split())
+    if not terms:
+        return []
+    socios = Socio.objects.select_related("persona").only("socio_id", "persona__nombre", "persona__apellido")
+    matches = []
+    for socio in socios.iterator():
+        person_terms = set(normalize_text(f"{socio.persona.nombre} {socio.persona.apellido}").split())
+        if len(person_terms) > 1 and person_terms <= terms:
+            matches.append(socio.pk)
+    return matches
+
+
+def add_text_matches(suggestions, texts):
+    documents = documents_in_texts(texts)
+    if documents:
+        add_persona_matches(
+            suggestions, Persona.objects.filter(dni__in=documents), OBSERVATION_DOCUMENT_SCORE, OBSERVATION_DOCUMENT_SCORE,
+            "El DNI del mensaje es del socio", "El DNI del mensaje es de un familiar ({nombre})",
+        )
+    for socio_id in socios_named_in_texts(texts):
+        suggestions.add(socio_id, OBSERVATION_NAME_SCORE, "El nombre del mensaje coincide")
+
+
 def unpaid_cuotas(socio_id):
     cuotas = list(
         Cuota.objects.filter(movimiento__cuenta_corriente__socio_id=socio_id)
@@ -92,7 +124,7 @@ def unpaid_cuotas(socio_id):
     ]
 
 
-def suggest_socios(phone="", bsuid="", receipt=None):
+def suggest_socios(phone="", bsuid="", receipt=None, texts=()):
     suggestions = Suggestions()
     phone_personas = personas_with_phone(phone)
     add_persona_matches(
@@ -108,6 +140,8 @@ def suggest_socios(phone="", bsuid="", receipt=None):
             suggestions, Persona.objects.filter(dni=document), OWN_DOCUMENT_SCORE, FAMILY_DOCUMENT_SCORE,
             "El CUIT del ordenante coincide con el DNI del socio", "El CUIT del ordenante es de un familiar ({nombre})",
         )
+    if texts:
+        add_text_matches(suggestions, texts)
     socios = {socio.pk: socio for socio in Socio.objects.filter(pk__in=suggestions.items).select_related("persona")}
     payer_name = getattr(receipt, "payer_name", "")
     if payer_name:

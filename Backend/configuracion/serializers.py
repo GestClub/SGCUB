@@ -10,6 +10,7 @@ from .services import change_fields, merged_address
 MAX_LOGO_SIZE = 2 * 1024 * 1024
 GMAIL_DAILY_LIMIT = 500
 WHATSAPP_DAILY_LIMIT = 100000
+MAX_REPLY_WAIT_MINUTES = 10
 ALIAS_CHARACTERS = set("abcdefghijklmnopqrstuvwxyz0123456789.-")
 REQUIRED_ADDRESS_FIELDS = {"calle": "domicilio_calle", "numero": "domicilio_numero", "localidad": "domicilio_localidad"}
 
@@ -39,6 +40,7 @@ class ConfiguracionGeneralSerializer(serializers.ModelSerializer):
             "dias_notificar_documentacion": {"min_value": 1, "max_value": 365},
             "whatsapp_limite_diario": {"min_value": 1, "max_value": WHATSAPP_DAILY_LIMIT},
             "whatsapp_reserva_critica": {"min_value": 0, "max_value": WHATSAPP_DAILY_LIMIT},
+            "minutos_espera_respuesta": {"min_value": 0, "max_value": MAX_REPLY_WAIT_MINUTES},
             "dias_retencion_comprobantes": {"min_value": 1, "max_value": 365},
             "club_cbu": {"max_length": 40},
             "club_alias": {"max_length": 40},

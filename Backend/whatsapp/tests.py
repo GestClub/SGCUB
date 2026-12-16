@@ -15,7 +15,7 @@ from comunicaciones.models import (
     EstadoNotificacion,
     Notificacion,
 )
-from padron.models import Persona
+from padron.models import Persona, Socio
 
 from .client import WhatsAppClient, WhatsAppError
 from .models import (
@@ -1102,20 +1102,123 @@ class InboundReceiptTest(TestCase):
         self.client_api.download_media.assert_not_called()
 
     @override_settings(WHATSAPP_APP_SECRET=SECRET)
-    def test_webhook_queues_each_new_inbound_message(self):
+    def post_webhook_text(self, wamid):
         from unittest.mock import patch
 
         body = json.dumps({"entry": [{"changes": [{"field": "messages", "value": {
-            "messages": [{"id": "wamid.hook", "from": "5492215551234", "type": "text", "text": {"body": "Hola"}, "timestamp": "1765000000"}],
+            "messages": [{"id": wamid, "from": "5492215551234", "type": "text", "text": {"body": "Hola"}, "timestamp": "1765000000"}],
         }}]}]}).encode()
         with patch("django_q.tasks.async_task") as async_task:
             response = self.client.post(
                 reverse("whatsapp-webhook"), body, content_type="application/json", HTTP_X_HUB_SIGNATURE_256=signed(body)
             )
-
         self.assertEqual(response.status_code, 200)
-        message = MensajeWhatsApp.objects.get(wamid="wamid.hook")
-        async_task.assert_called_once_with("whatsapp.tasks.process_inbound_message", message.pk)
+        return async_task
+
+    def test_webhook_leaves_messages_waiting_for_the_group(self):
+        async_task = self.post_webhook_text("wamid.hook")
+
+        async_task.assert_not_called()
+        self.assertIsNone(MensajeWhatsApp.objects.get(wamid="wamid.hook").procesado_en)
+
+    def test_webhook_processes_at_once_without_wait(self):
+        from .inbound import INBOUND_GROUPS_TASK
+
+        enable_whatsapp(minutos_espera_respuesta=0)
+        async_task = self.post_webhook_text("wamid.hook")
+
+        async_task.assert_called_once_with(INBOUND_GROUPS_TASK, save=False)
+
+    def group_message(self, minutes_ago, kind="image", text=None):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        message = self.inbound(kind, text=text)
+        MensajeWhatsApp.objects.filter(pk=message.pk).update(creado_en=timezone.now() - timedelta(minutes=minutes_ago))
+        return message
+
+    def test_messages_of_a_sender_are_answered_together_after_the_wait(self):
+        from .inbound import process_inbound_groups
+        from .models import ComprobanteTransferencia
+
+        socio_persona = Persona.objects.create(nombre="Tomás", apellido="Gómez", dni="45111222")
+        socio = Socio.objects.create(persona=socio_persona)
+        self.group_message(3, "text", "Hola, paso el comprobante")
+        self.group_message(2.5)
+        self.group_message(2.2, "text", "Es la cuota de Tomás Gómez")
+
+        processed = process_inbound_groups(client=self.client_api, reader=self.reader())
+
+        self.assertEqual(processed, 1)
+        receipt = ComprobanteTransferencia.objects.get()
+        self.assertEqual(receipt.observaciones, ["Hola, paso el comprobante", "Es la cuota de Tomás Gómez"])
+        self.assertIn(socio.pk, [item["socio_id"] for item in receipt.socios_sugeridos])
+        self.assertEqual(len(self.replies()), 1)
+        self.assertIn("Recibimos tu comprobante", self.replies()[0])
+        self.assertFalse(MensajeWhatsApp.objects.filter(direccion=DireccionMensaje.ENTRANTE, procesado_en__isnull=True).exists())
+
+    def test_a_group_waits_while_the_sender_keeps_writing(self):
+        from .inbound import process_inbound_groups
+
+        self.group_message(5, "text", "Hola")
+        self.group_message(0.5)
+
+        self.assertEqual(process_inbound_groups(client=self.client_api, reader=self.reader()), 0)
+        self.assertEqual(self.replies(), [])
+
+    def test_a_late_text_is_added_to_the_pending_receipt_without_answering(self):
+        from .inbound import process_inbound_groups
+        from .models import ComprobanteTransferencia
+
+        self.group_message(8)
+        process_inbound_groups(client=self.client_api, reader=self.reader())
+        self.group_message(4, "text", "Es de Juli, DNI 45.111.333")
+        relative = Persona.objects.create(nombre="Juli", apellido="Paz", dni="45111333")
+        socio = Socio.objects.create(persona=relative)
+
+        process_inbound_groups(client=self.client_api, reader=self.reader())
+
+        receipt = ComprobanteTransferencia.objects.get()
+        self.assertEqual(receipt.observaciones, ["Es de Juli, DNI 45.111.333"])
+        self.assertIn(socio.pk, [item["socio_id"] for item in receipt.socios_sugeridos])
+        self.assertEqual(len(self.replies()), 1)
+
+    def test_several_receipts_get_a_single_answer_without_amount(self):
+        from .inbound import process_inbound_groups
+        from .models import ComprobanteTransferencia
+
+        self.group_message(3)
+        self.client_api.download_media.side_effect = [(b"first", "image/jpeg"), (b"second", "image/jpeg")]
+        self.group_message(3)
+
+        process_inbound_groups(client=self.client_api, reader=self.reader(operation_number=""))
+
+        self.assertEqual(ComprobanteTransferencia.objects.count(), 2)
+        self.assertEqual(self.replies(), ["¡Hola! Recibimos tu comprobante."])
+
+    def test_failed_downloads_are_retried_in_the_next_run(self):
+        from .client import WhatsAppError
+        from .inbound import process_inbound_groups
+
+        message = self.group_message(3)
+        self.client_api.download_media.side_effect = WhatsAppError("Sin conexión")
+
+        process_inbound_groups(client=self.client_api, reader=self.reader())
+
+        message.refresh_from_db()
+        self.assertIsNone(message.procesado_en)
+        self.assertEqual(self.replies(), [])
+
+    def test_messages_are_discarded_while_processing_is_disabled(self):
+        from .inbound import process_inbound_groups
+
+        enable_whatsapp(procesar_comprobantes_whatsapp=False)
+        message = self.group_message(3)
+
+        self.assertEqual(process_inbound_groups(client=self.client_api), 0)
+        message.refresh_from_db()
+        self.assertIsNotNone(message.procesado_en)
 
     def test_unread_receipts_are_read_again_from_the_stored_file(self):
         from datetime import timedelta

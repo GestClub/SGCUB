@@ -12,6 +12,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from .client import WhatsAppError
+from .inbound import INBOUND_GROUPS_TASK
 from .models import CategoriaPlantilla, UsoPlantilla
 from .notices import NoticeError, notices_enabled, prepare_notice, send_notice
 from .serializers import ComprobanteTransferenciaSerializer, EnvioWhatsAppSerializer, PlantillaWhatsAppSerializer
@@ -24,11 +25,14 @@ logger = logging.getLogger(__name__)
 def _enqueue_inbound(message_ids):
     from django_q.tasks import async_task
 
-    for message_id in message_ids:
-        try:
-            async_task("whatsapp.tasks.process_inbound_message", message_id)
-        except Exception:
-            logger.exception("WhatsApp: no se pudo encolar el mensaje entrante %s", message_id)
+    from configuracion.models import ConfiguracionGeneral
+
+    if not message_ids or ConfiguracionGeneral.load().minutos_espera_respuesta:
+        return
+    try:
+        async_task(INBOUND_GROUPS_TASK, save=False)
+    except Exception:
+        logger.exception("WhatsApp: no se pudieron encolar los mensajes entrantes %s", message_ids)
 
 
 @csrf_exempt

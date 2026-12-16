@@ -58,6 +58,7 @@ export const GENERAL_FIELD_LABELS = {
   whatsapp_limite_diario: 'Límite de WhatsApp en 24 horas',
   whatsapp_reserva_critica: 'WhatsApp reservados para comprobantes',
   procesar_comprobantes_whatsapp: 'Procesar comprobantes recibidos por WhatsApp',
+  minutos_espera_respuesta: 'Minutos de espera antes de responder',
   notificar_rechazo_comprobante: 'Aviso de comprobante rechazado',
   mensaje_respuesta_comprobante: 'Respuesta al recibir un comprobante',
   mensaje_respuesta_no_comprobante: 'Respuesta a mensajes que no son comprobantes',

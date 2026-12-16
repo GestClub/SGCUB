@@ -53,6 +53,12 @@ def process_inbound_message(mensaje_id):
     return getattr(result, "pk", None)
 
 
+def process_inbound_groups():
+    from .inbound import process_inbound_groups as process
+
+    return process()
+
+
 def notify_receipt_rejection(comprobante_id):
     from .approval import notify_receipt_rejection as notify
 

@@ -45,6 +45,7 @@ FIELD_SECTIONS = {
     "whatsapp_limite_diario": (Seccion.COMUNICACIONES, "Límite de WhatsApp en 24 horas"),
     "whatsapp_reserva_critica": (Seccion.COMUNICACIONES, "WhatsApp reservados para comprobantes"),
     "procesar_comprobantes_whatsapp": (Seccion.COMUNICACIONES, "Procesar comprobantes recibidos por WhatsApp"),
+    "minutos_espera_respuesta": (Seccion.COMUNICACIONES, "Minutos de espera antes de responder"),
     "notificar_rechazo_comprobante": (Seccion.COMUNICACIONES, "Avisar el rechazo de un comprobante"),
     "mensaje_respuesta_comprobante": (Seccion.COMUNICACIONES, "Respuesta al recibir un comprobante"),
     "mensaje_respuesta_no_comprobante": (Seccion.COMUNICACIONES, "Respuesta a mensajes que no son comprobantes"),

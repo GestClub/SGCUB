@@ -3,8 +3,10 @@ import logging
 import mimetypes
 import re
 from datetime import timedelta
+from types import SimpleNamespace
 
 from django.core.files.base import ContentFile
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -26,10 +28,13 @@ from .receipt_readers.base import SUPPORTED_MIME_TYPES
 
 logger = logging.getLogger(__name__)
 
+INBOUND_GROUPS_TASK = "whatsapp.tasks.process_inbound_groups"
 RECEIPT_REPLY = "comprobante"
 NON_RECEIPT_REPLY = "no_comprobante"
 NON_RECEIPT_REPLY_INTERVAL = timedelta(hours=12)
 NEARBY_TEXT_WINDOW = timedelta(minutes=2)
+LATE_TEXT_WINDOW = timedelta(minutes=10)
+FAILED_DOWNLOAD_RETRY_WINDOW = timedelta(days=1)
 LOW_CONFIDENCE = 0.7
 IGNORED_TYPES = {"reaction", "system", "unsupported", "button", "interactive", "order"}
 DUPLICATE_REPLY = "Este comprobante ya fue recibido. No hace falta que lo envíes de nuevo."
@@ -49,6 +54,11 @@ ACTIVE_STATES = [
     EstadoComprobanteTransferencia.PROCESANDO,
     EstadoComprobanteTransferencia.PENDIENTE_APROBACION,
     EstadoComprobanteTransferencia.APROBADO,
+]
+OPEN_STATES = [
+    EstadoComprobanteTransferencia.RECIBIDO,
+    EstadoComprobanteTransferencia.PROCESANDO,
+    EstadoComprobanteTransferencia.PENDIENTE_APROBACION,
 ]
 
 
@@ -130,6 +140,20 @@ def nearby_texts(message):
     return [text for text in texts if text]
 
 
+def unique_texts(texts):
+    return list(dict.fromkeys(text for text in texts if text))
+
+
+def observations_of(receipt):
+    if receipt.observaciones is not None:
+        return receipt.observaciones
+    return nearby_texts(receipt.mensaje)
+
+
+def stored_reading(receipt):
+    return SimpleNamespace(payer_cuit=receipt.cuit_origen, payer_name=receipt.nombre_origen)
+
+
 def receipt_received_just_before(message):
     sender = same_sender(message)
     if sender is None:
@@ -201,7 +225,7 @@ def operation_duplicate(receipt):
     )
 
 
-def process_receipt(message, configuration, client, reader):
+def process_receipt(message, configuration, client, reader, texts=None, notify=True):
     existing = ComprobanteTransferencia.objects.filter(mensaje=message).first()
     if existing:
         return existing
@@ -215,6 +239,7 @@ def process_receipt(message, configuration, client, reader):
         bsuid=message.bsuid,
         hash_archivo=file_hash,
         tipo_mime=mime_type,
+        observaciones=None if texts is None else unique_texts(texts),
         estado=EstadoComprobanteTransferencia.PROCESANDO,
     )
     original = (
@@ -226,11 +251,12 @@ def process_receipt(message, configuration, client, reader):
         receipt.estado = EstadoComprobanteTransferencia.DUPLICADO
         receipt.duplicado_de = original
         receipt.save(update_fields=["estado", "duplicado_de", "actualizado_en"])
-        reply(message, DUPLICATE_REPLY, client, RECEIPT_REPLY)
+        if notify:
+            reply(message, DUPLICATE_REPLY, client, RECEIPT_REPLY)
         return receipt
     save_file(receipt, file_bytes, mime_type, media)
     receipt.save(update_fields=["archivo", "actualizado_en"])
-    return read_receipt(receipt, file_bytes, mime_type, configuration, client, reader)
+    return read_receipt(receipt, file_bytes, mime_type, configuration, client, reader, notify)
 
 
 def receipt_channel_text(configuration):
@@ -242,9 +268,9 @@ def receipt_channel_text(configuration):
     return RECEIPT_CHANNEL_TEXTS.get(channel, "")
 
 
-def send_receipt_reply(receipt, configuration, client):
+def send_receipt_reply(receipt, configuration, client, single=True):
     message = receipt.mensaje
-    amount = None if receipt.monto is None else format_amount(receipt.monto).replace("$ ", "")
+    amount = None if receipt.monto is None or not single else format_amount(receipt.monto).replace("$ ", "")
     text = fill_reply(
         configuration.mensaje_respuesta_comprobante,
         nombre=reader_name(message),
@@ -255,14 +281,15 @@ def send_receipt_reply(receipt, configuration, client):
     reply(message, text, client, RECEIPT_REPLY)
 
 
-def leave_for_manual_review(receipt, configuration, client):
+def leave_for_manual_review(receipt, configuration, client, notify=True):
     message = receipt.mensaje
     receipt.proveedor_lectura = MANUAL_PROVIDER
-    receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, None)
+    receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, None, observations_of(receipt))
     receipt.advertencias = [MANUAL_WARNING, *receipt_warnings(receipt, configuration)]
     receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
     receipt.save()
-    send_receipt_reply(receipt, configuration, client)
+    if notify:
+        send_receipt_reply(receipt, configuration, client)
     return receipt
 
 
@@ -274,10 +301,10 @@ def reading_warnings(data):
     return []
 
 
-def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader):
+def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader, notify=True):
     message = receipt.mensaje
     if reader is None:
-        return leave_for_manual_review(receipt, configuration, client)
+        return leave_for_manual_review(receipt, configuration, client, notify)
     try:
         data = reader.read(file_bytes, mime_type)
     except ReceiptReadError as exc:
@@ -292,13 +319,15 @@ def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader):
         receipt.estado = EstadoComprobanteTransferencia.DUPLICADO
         receipt.duplicado_de = original
         receipt.save()
-        reply(message, DUPLICATE_REPLY, client, RECEIPT_REPLY)
+        if notify:
+            reply(message, DUPLICATE_REPLY, client, RECEIPT_REPLY)
         return receipt
-    receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, data)
+    receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, data, observations_of(receipt))
     receipt.advertencias = [*reading_warnings(data), *receipt_warnings(receipt, configuration)]
     receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
     receipt.save()
-    send_receipt_reply(receipt, configuration, client)
+    if notify:
+        send_receipt_reply(receipt, configuration, client)
     return receipt
 
 
@@ -317,23 +346,136 @@ def answer_other_message(message, configuration, client):
     return reply(message, text, client, NON_RECEIPT_REPLY)
 
 
-def process_inbound_message(message_id, client=None, reader=None):
+def respond_to_receipts(receipts, configuration, client):
+    pending = [receipt for receipt in receipts if receipt.estado == EstadoComprobanteTransferencia.PENDIENTE_APROBACION]
+    if pending:
+        send_receipt_reply(pending[0], configuration, client, single=len(pending) == 1)
+        return
+    duplicates = [receipt for receipt in receipts if receipt.estado == EstadoComprobanteTransferencia.DUPLICADO]
+    if duplicates:
+        reply(duplicates[0].mensaje, DUPLICATE_REPLY, client, RECEIPT_REPLY)
+
+
+def attach_late_texts(message, texts):
+    sender = same_sender(message)
+    if sender is None or not texts:
+        return None
+    receipt = (
+        ComprobanteTransferencia.objects.filter(
+            sender,
+            estado__in=OPEN_STATES,
+            mensaje__creado_en__gte=message.creado_en - LATE_TEXT_WINDOW,
+            mensaje__creado_en__lte=message.creado_en,
+        )
+        .select_related("mensaje")
+        .order_by("-creado_en", "-pk")
+        .first()
+    )
+    if receipt is None:
+        return None
+    receipt.observaciones = unique_texts([*observations_of(receipt), *texts])
+    if receipt.estado == EstadoComprobanteTransferencia.PENDIENTE_APROBACION:
+        receipt.socios_sugeridos = suggest_socios(
+            receipt.telefono, receipt.bsuid, stored_reading(receipt), receipt.observaciones
+        )
+    receipt.save(update_fields=["observaciones", "socios_sugeridos", "actualizado_en"])
+    return receipt
+
+
+def release_failed_download(message, now=None):
+    now = now or timezone.now()
+    if message.creado_en >= now - FAILED_DOWNLOAD_RETRY_WINDOW:
+        MensajeWhatsApp.objects.filter(pk=message.pk).update(procesado_en=None)
+
+
+def receipts_of_group(files, texts, configuration, client, reader):
+    receipts = []
+    for message in files:
+        try:
+            receipts.append(process_receipt(message, configuration, client, reader, texts, notify=False))
+        except WhatsAppError as exc:
+            logger.warning("WhatsApp: no se pudo descargar el archivo del mensaje %s: %s", message.pk, exc.user_message)
+            release_failed_download(message)
+    return receipts
+
+
+def process_group(messages, configuration, client, reader=None):
+    messages = [message for message in messages if (message.contenido or {}).get("type") not in IGNORED_TYPES]
+    if not messages:
+        return None
+    texts = [message_text(message) for message in messages]
+    files = [message for message in messages if is_receipt_file(message)]
+    if files:
+        reader = reader if reader is not None else get_receipt_reader()
+        receipts = receipts_of_group(files, texts, configuration, client, reader)
+        respond_to_receipts(receipts, configuration, client)
+        return receipts[0] if len(receipts) == 1 else receipts
+    if attach_late_texts(messages[0], unique_texts(texts)):
+        return None
+    return answer_other_message(messages[0], configuration, client)
+
+
+def claim_messages(message_ids, now=None):
+    now = now or timezone.now()
+    with transaction.atomic():
+        claimed = list(
+            MensajeWhatsApp.objects.select_for_update(skip_locked=True)
+            .filter(pk__in=message_ids, procesado_en__isnull=True)
+            .values_list("pk", flat=True)
+        )
+        MensajeWhatsApp.objects.filter(pk__in=claimed).update(procesado_en=now)
+    return list(MensajeWhatsApp.objects.select_related("persona").filter(pk__in=claimed).order_by("creado_en", "pk"))
+
+
+def processing_enabled(configuration):
     from .queue import whatsapp_available
 
-    message = MensajeWhatsApp.objects.select_related("persona").filter(
-        pk=message_id, direccion=DireccionMensaje.ENTRANTE
-    ).first()
-    if message is None:
+    return configuration.procesar_comprobantes_whatsapp and whatsapp_available(configuration)
+
+
+def sender_key(message):
+    return phone_key(message.telefono) or message.bsuid or f"mensaje-{message.pk}"
+
+
+def ready_groups(now, wait):
+    pending = MensajeWhatsApp.objects.filter(direccion=DireccionMensaje.ENTRANTE, procesado_en__isnull=True)
+    groups = {}
+    for message in pending.order_by("creado_en", "pk").only("pk", "telefono", "bsuid", "creado_en"):
+        groups.setdefault(sender_key(message), []).append(message)
+    return [[message.pk for message in group] for group in groups.values() if group[-1].creado_en <= now - wait]
+
+
+def process_inbound_groups(client=None, reader=None, now=None):
+    now = now or timezone.now()
+    configuration = ConfiguracionGeneral.load()
+    if not processing_enabled(configuration):
+        MensajeWhatsApp.objects.filter(direccion=DireccionMensaje.ENTRANTE, procesado_en__isnull=True).update(procesado_en=now)
+        return 0
+    processed = 0
+    for message_ids in ready_groups(now, timedelta(minutes=configuration.minutos_espera_respuesta)):
+        messages = claim_messages(message_ids, now)
+        if not messages:
+            continue
+        client = client or WhatsAppClient()
+        try:
+            process_group(messages, configuration, client, reader)
+        except Exception:
+            logger.exception("WhatsApp: no se pudieron procesar los mensajes %s", message_ids)
+        processed += 1
+    return processed
+
+
+def process_inbound_message(message_id, client=None, reader=None):
+    exists = MensajeWhatsApp.objects.filter(pk=message_id, direccion=DireccionMensaje.ENTRANTE).exists()
+    if not exists:
         return None
     configuration = ConfiguracionGeneral.load()
-    if not configuration.procesar_comprobantes_whatsapp or not whatsapp_available(configuration):
+    if not processing_enabled(configuration):
         return None
-    if (message.contenido or {}).get("type") in IGNORED_TYPES:
+    messages = claim_messages([message_id])
+    if not messages:
         return None
-    client = client or WhatsAppClient()
-    if is_receipt_file(message):
-        return process_receipt(message, configuration, client, reader if reader is not None else get_receipt_reader())
-    return answer_other_message(message, configuration, client)
+    return process_group(messages, configuration, client or WhatsAppClient(), reader)
 
 
 RETRY_AFTER = timedelta(minutes=15)
@@ -341,11 +483,9 @@ RETRY_WINDOW = timedelta(days=7)
 
 
 def retry_unread_receipts(client=None, reader=None, now=None):
-    from .queue import whatsapp_available
-
     now = now or timezone.now()
     configuration = ConfiguracionGeneral.load()
-    if not configuration.procesar_comprobantes_whatsapp or not whatsapp_available(configuration):
+    if not processing_enabled(configuration):
         return 0
     receipts = ComprobanteTransferencia.objects.filter(
         estado__in=[EstadoComprobanteTransferencia.RECIBIDO, EstadoComprobanteTransferencia.PROCESANDO],
