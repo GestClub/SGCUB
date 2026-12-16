@@ -5,15 +5,15 @@ import { BUTTON_CLASSES, SMALL_BUTTON_CLASSES, compactInputClass } from './setti
 import { CompactField, SettingsSection } from './settingsParts'
 import WhatsAppIntegrationStatus from '../whatsapp/WhatsAppIntegrationStatus'
 
-export const DEFAULT_RECEIPT_REPLY = '¡Gracias! Recibimos tu comprobante por ${monto}. Una vez validado, te enviaremos el recibo a tu correo electrónico.'
+export const DEFAULT_RECEIPT_REPLY = '¡Hola {nombre}! Recibimos tu comprobante por ${monto}. Una vez validado, te enviaremos el recibo {via_recibo}.'
 export const DEFAULT_NON_RECEIPT_REPLY = 'Este número es exclusivo para recibir comprobantes de transferencia. Para consultas comunicate con {telefono_club} o {email_club}.'
 
 const REPLY_MESSAGES = {
   mensaje_respuesta_comprobante: {
     title: 'Respuesta al recibir un comprobante',
-    description: 'Se envía apenas llega un comprobante. Si el monto todavía no se cargó, {monto} se quita del mensaje. Es un mensaje de servicio: no usa plantilla y entra en el cupo gratuito.',
+    description: 'Se envía apenas llega un comprobante. Si el monto todavía no se cargó, {monto} se quita del mensaje. {via_recibo} dice por dónde llega el recibo según el canal de los pagos validados; si está en "No enviar", se quita la oración que lo contiene. Es un mensaje de servicio: no usa plantilla y entra en el cupo gratuito.',
     defaultValue: DEFAULT_RECEIPT_REPLY,
-    variables: ['{nombre}', '{monto}', '{club}'],
+    variables: ['{nombre}', '{monto}', '{via_recibo}', '{club}'],
   },
   mensaje_respuesta_no_comprobante: {
     title: 'Respuesta a mensajes que no son comprobantes',

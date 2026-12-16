@@ -30,7 +30,7 @@ class CanalReciboChoices(models.TextChoices):
 
 
 DEFAULT_RECEIPT_REPLY = (
-    "¡Gracias! Recibimos tu comprobante por ${monto}. Una vez validado, te enviaremos el recibo a tu correo electrónico."
+    "¡Hola {nombre}! Recibimos tu comprobante por ${monto}. Una vez validado, te enviaremos el recibo {via_recibo}."
 )
 DEFAULT_NON_RECEIPT_REPLY = (
     "Este número es exclusivo para recibir comprobantes de transferencia. "

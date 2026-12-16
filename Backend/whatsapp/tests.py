@@ -953,13 +953,14 @@ class InboundReceiptTest(TestCase):
     def test_readable_receipt_waits_for_approval_and_is_acknowledged(self):
         from .models import EstadoComprobanteTransferencia
 
+        enable_whatsapp(canal_recibo_pago_validado="MAIL")
         receipt = self.process(self.inbound())
 
         self.assertEqual(receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
         self.assertTrue(receipt.archivo.name)
         self.assertEqual(len(receipt.hash_archivo), 64)
         self.assertEqual(receipt.advertencias, [])
-        self.assertEqual(self.replies(), ["¡Gracias! Recibimos tu comprobante por $1.500,00. Una vez validado, te enviaremos el recibo a tu correo electrónico."])
+        self.assertEqual(self.replies(), ["¡Hola! Recibimos tu comprobante por $1.500,00. Una vez validado, te enviaremos el recibo por correo electrónico."])
 
     def test_without_reader_the_receipt_waits_for_manual_review(self):
         from .inbound import MANUAL_WARNING, process_inbound_message, retry_unread_receipts
@@ -973,7 +974,7 @@ class InboundReceiptTest(TestCase):
         self.assertEqual((receipt.proveedor_lectura, receipt.monto), ("manual", None))
         self.assertTrue(receipt.archivo.name)
         self.assertEqual(receipt.advertencias, [MANUAL_WARNING])
-        self.assertEqual(self.replies(), ["¡Gracias! Recibimos tu comprobante. Una vez validado, te enviaremos el recibo a tu correo electrónico."])
+        self.assertEqual(self.replies(), ["¡Hola! Recibimos tu comprobante."])
 
     def test_reply_without_amount_drops_the_amount_fragment(self):
         from .inbound import fill_reply
@@ -981,6 +982,21 @@ class InboundReceiptTest(TestCase):
         self.assertEqual(fill_reply("Recibimos {monto} de {nombre}", monto=None, nombre="Ana"), "Recibimos de Ana")
         self.assertEqual(fill_reply("Recibimos tu pago por ${monto}.", monto=None), "Recibimos tu pago.")
         self.assertEqual(fill_reply("Recibimos tu pago por ${monto}.", monto="10,00"), "Recibimos tu pago por $10,00.")
+
+    def test_reply_names_the_receipt_channel_or_drops_the_sentence(self):
+        from .inbound import fill_reply
+
+        text = "Recibimos tu pago. Te enviaremos el recibo {via_recibo}. ¡Gracias!"
+        self.assertEqual(fill_reply(text, via_recibo="por WhatsApp"), "Recibimos tu pago. Te enviaremos el recibo por WhatsApp. ¡Gracias!")
+        self.assertEqual(fill_reply(text, via_recibo=""), "Recibimos tu pago. ¡Gracias!")
+        self.assertEqual(fill_reply("¡Hola {nombre}!", nombre=""), "¡Hola!")
+
+    def test_acknowledgement_names_whatsapp_when_it_is_the_validated_channel(self):
+        enable_whatsapp(canal_recibo_pago_validado="WHATSAPP")
+
+        self.process(self.inbound())
+
+        self.assertTrue(self.replies()[0].endswith("te enviaremos el recibo por WhatsApp."))
 
     def test_files_that_are_not_receipts_are_unreadable(self):
         from .inbound import UNREADABLE_REPLY

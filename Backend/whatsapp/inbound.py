@@ -8,7 +8,7 @@ from django.core.files.base import ContentFile
 from django.db.models import Q
 from django.utils import timezone
 
-from configuracion.models import ConfiguracionGeneral
+from configuracion.models import CanalReciboChoices, ConfiguracionGeneral
 from finanzas.pdf_utils import format_amount
 
 from .client import WhatsAppClient, WhatsAppError
@@ -36,6 +36,12 @@ DUPLICATE_REPLY = "Este comprobante ya fue recibido. No hace falta que lo envíe
 MANUAL_PROVIDER = "manual"
 MANUAL_WARNING = "Cargá el monto, la fecha y el número de operación leyendo el comprobante"
 AMOUNT_FRAGMENT = re.compile(r"\s*(?:por\s*)?\$?\s*\{monto\}")
+RECEIPT_CHANNEL_SENTENCE = re.compile(r"\s*[^.!?\n]*\{via_recibo\}[^.!?\n]*[.!?]?")
+SPACE_BEFORE_PUNCTUATION = re.compile(r"[ \t]+([!?.,])")
+RECEIPT_CHANNEL_TEXTS = {
+    CanalReciboChoices.MAIL: "por correo electrónico",
+    CanalReciboChoices.WHATSAPP: "por WhatsApp",
+}
 UNREADABLE_REPLY = "No pudimos leer el comprobante. Enviá una captura clara o el PDF de la transferencia."
 
 ACTIVE_STATES = [
@@ -48,9 +54,11 @@ ACTIVE_STATES = [
 def fill_reply(text, **values):
     if "monto" in values and values["monto"] is None:
         text = AMOUNT_FRAGMENT.sub("", text)
+    if "via_recibo" in values and not values["via_recibo"]:
+        text = RECEIPT_CHANNEL_SENTENCE.sub("", text).strip()
     for name, value in values.items():
         text = text.replace(f"{{{name}}}", str(value or ""))
-    return text
+    return SPACE_BEFORE_PUNCTUATION.sub(r"\1", text)
 
 
 def compact(value):
@@ -224,6 +232,15 @@ def process_receipt(message, configuration, client, reader):
     return read_receipt(receipt, file_bytes, mime_type, configuration, client, reader)
 
 
+def receipt_channel_text(configuration):
+    from .queue import whatsapp_available
+
+    channel = configuration.canal_recibo_pago_validado
+    if channel == CanalReciboChoices.WHATSAPP and not whatsapp_available(configuration):
+        channel = CanalReciboChoices.MAIL
+    return RECEIPT_CHANNEL_TEXTS.get(channel, "")
+
+
 def send_receipt_reply(receipt, configuration, client):
     message = receipt.mensaje
     amount = None if receipt.monto is None else format_amount(receipt.monto).replace("$ ", "")
@@ -232,6 +249,7 @@ def send_receipt_reply(receipt, configuration, client):
         nombre=reader_name(message),
         monto=amount,
         club=configuration.club_nombre,
+        via_recibo=receipt_channel_text(configuration),
     )
     reply(message, text, client, RECEIPT_REPLY)
 
