@@ -98,6 +98,48 @@ function Group({ title, children }) {
   )
 }
 
+const ACKNOWLEDGEMENT_OPTIONS = [
+  {
+    value: true,
+    label: 'Al terminar la espera',
+    description: 'Responde cuando la persona deja de escribir durante el tiempo de espera.',
+  },
+  {
+    value: false,
+    label: 'Solo si no se valida a tiempo',
+    description: 'Avisa solo si el comprobante sigue sin validar media hora antes de que se cumplan las 24 horas. Si se valida antes, la persona recibe directamente el recibo.',
+  },
+]
+
+function AcknowledgementTiming({ form, setField, disabled }) {
+  const current = Boolean(form.responder_al_recibir_comprobante)
+  return (
+    <fieldset className="flex flex-col gap-2" disabled={disabled}>
+      <legend className="mb-2 text-sm font-medium text-on-surface">¿Cuándo avisar que recibimos el comprobante?</legend>
+      {ACKNOWLEDGEMENT_OPTIONS.map((option) => {
+        const id = `aviso-recepcion-${option.value ? 'espera' : 'tarde'}`
+        return (
+          <div key={id} className="flex items-start gap-3">
+            <input
+              id={id}
+              type="radio"
+              name="responder_al_recibir_comprobante"
+              className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed"
+              checked={current === option.value}
+              onChange={() => setField('responder_al_recibir_comprobante', option.value)}
+              aria-describedby={`${id}-descripcion`}
+            />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <label htmlFor={id} className="cursor-pointer text-base font-medium text-on-surface">{option.label}</label>
+              <p id={`${id}-descripcion`} className="text-sm text-on-surface-variant">{option.description}</p>
+            </div>
+          </div>
+        )
+      })}
+    </fieldset>
+  )
+}
+
 function EditMessageButton({ field, onOpen, disabled }) {
   return (
     <button type="button" className={SMALL_BUTTON_CLASSES.secondary} onClick={() => onOpen(field)} disabled={disabled}>
@@ -159,7 +201,7 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
         <CompactField
           id="minutos_espera_respuesta"
           label="Espera antes de responder"
-          help="Junta los mensajes que la persona manda seguidos (texto y comprobante) y responde una sola vez. Con 0 responde enseguida."
+          help="Junta los mensajes que la persona manda seguidos (texto y comprobante) para responder una sola vez. De 0 a 10 minutos; con 0 responde enseguida."
           error={errors.minutos_espera_respuesta}
         >
           <div className="w-28">
@@ -174,17 +216,7 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
             />
           </div>
         </CompactField>
-        <ul className="divide-y divide-outline-variant/20">
-          <ToggleRow
-            idPrefix="comprobantes"
-            field="responder_al_recibir_comprobante"
-            label="Responder apenas llega el comprobante"
-            description="Si está desactivado, el aviso se envía solo si el comprobante sigue sin validar media hora antes de que se cumplan las 24 horas."
-            form={form}
-            setField={setField}
-            disabled={!processing}
-          />
-        </ul>
+        <AcknowledgementTiming form={form} setField={setField} disabled={!processing} />
         <div className="flex flex-wrap gap-2">
           {Object.keys(REPLY_MESSAGES).map((field) => (
             <EditMessageButton key={field} field={field} onOpen={setOpenReply} disabled={!processing} />

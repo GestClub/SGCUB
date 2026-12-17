@@ -59,7 +59,7 @@ export const GENERAL_FIELD_LABELS = {
   whatsapp_reserva_critica: 'WhatsApp reservados para recibos de pago',
   procesar_comprobantes_whatsapp: 'Procesar comprobantes recibidos por WhatsApp',
   minutos_espera_respuesta: 'Minutos de espera antes de responder',
-  responder_al_recibir_comprobante: 'Responder apenas llega el comprobante',
+  responder_al_recibir_comprobante: 'Avisar la recepción al terminar la espera',
   enviar_recibo_en_ventana: 'Enviar el recibo por el chat dentro de las 24 horas',
   notificar_rechazo_comprobante: 'Aviso de comprobante rechazado',
   mensaje_respuesta_comprobante: 'Respuesta al recibir un comprobante',
