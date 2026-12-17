@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Modal, Text } from '@mantine/core'
 import { IntegerInput } from './formattedInputs'
 import { BUTTON_CLASSES, RECEIPT_CHANNEL_OPTIONS, SMALL_BUTTON_CLASSES, compactInputClass } from './settingsForm'
@@ -7,18 +7,62 @@ import { CompactField, CompactSelect, SettingsSection, ToggleRow } from './setti
 export const DEFAULT_RECEIPT_REPLY = '¡Hola {nombre}! Recibimos tu comprobante por ${monto}. Una vez validado, te enviaremos el recibo {via_recibo}.'
 export const DEFAULT_NON_RECEIPT_REPLY = 'Este número es exclusivo para recibir comprobantes de transferencia. Para consultas comunicate con {telefono_club} o {email_club}.'
 
+const AMOUNT_FRAGMENT = /\s*(?:por\s*)?\$?\s*\{monto\}/g
+const RECEIPT_CHANNEL_SENTENCE = /\s*[^.!?\n]*\{via_recibo\}[^.!?\n]*[.!?]?/g
+const SPACE_BEFORE_PUNCTUATION = /[ \t]+([!?.,])/g
+const RECEIPT_VIA_TEXTS = { MAIL: 'por correo electrónico', WHATSAPP: 'por WhatsApp' }
+const CHAT_VIA_TEXTS = { MAIL: 'por este medio o por correo electrónico', WHATSAPP: 'por WhatsApp', NINGUNO: 'por este medio' }
+const SAMPLE_NAME = 'Ana'
+const SAMPLE_AMOUNT = '15.000'
+
+const VARIABLE_HINTS = {
+  '{nombre}': 'Nombre de quien escribe',
+  '{monto}': 'Monto del comprobante',
+  '{via_recibo}': 'Por dónde llega el recibo',
+  '{club}': 'Nombre del club',
+  '{telefono_club}': 'Teléfono del club',
+  '{email_club}': 'Email del club',
+}
+
+const fillReply = (text, values) => {
+  let result = text
+  if ('monto' in values && values.monto === null) result = result.replace(AMOUNT_FRAGMENT, '')
+  if ('via_recibo' in values && !values.via_recibo) result = result.replace(RECEIPT_CHANNEL_SENTENCE, '').trim()
+  Object.entries(values).forEach(([name, value]) => {
+    result = result.replaceAll(`{${name}}`, value ?? '')
+  })
+  return result.replace(SPACE_BEFORE_PUNCTUATION, '$1')
+}
+
+const receiptVia = (form, whatsappAvailable) => {
+  const channel = form.canal_recibo_pago_validado || 'NINGUNO'
+  if (!whatsappAvailable) return channel === 'NINGUNO' ? '' : RECEIPT_VIA_TEXTS.MAIL
+  if (form.enviar_recibo_en_ventana) return CHAT_VIA_TEXTS[channel]
+  return RECEIPT_VIA_TEXTS[channel] ?? ''
+}
+
 const REPLY_MESSAGES = {
   mensaje_respuesta_comprobante: {
     title: 'Respuesta al recibir un comprobante',
-    description: 'Se envía al terminar la espera antes de responder (o antes de que cierre la ventana de 24 horas, si no se responde apenas llega), una sola vez aunque lleguen varios comprobantes juntos. Si el monto todavía no se cargó, {monto} se quita del mensaje. {via_recibo} dice por dónde llega el recibo según el canal de los pagos validados, y suma "por este medio" si el recibo puede salir por el chat; si no se envía recibo, se quita la oración que lo contiene. Es un mensaje de servicio: no usa plantilla y entra en los 1.000 mensajes de servicio gratis por mes.',
+    description: 'Se envía una sola vez aunque lleguen varios comprobantes juntos. Lo que no corresponda se quita solo, como muestra la vista previa.',
     defaultValue: DEFAULT_RECEIPT_REPLY,
     variables: ['{nombre}', '{monto}', '{via_recibo}', '{club}'],
+    previews: (form, whatsappAvailable) => {
+      const values = { nombre: SAMPLE_NAME, club: form.club_nombre, via_recibo: receiptVia(form, whatsappAvailable) }
+      return [
+        { label: 'Con el monto cargado', values: { ...values, monto: SAMPLE_AMOUNT } },
+        { label: 'Sin el monto cargado', values: { ...values, monto: null } },
+      ]
+    },
   },
   mensaje_respuesta_no_comprobante: {
     title: 'Respuesta a mensajes que no son comprobantes',
     description: 'Se envía como máximo una vez cada 12 horas a cada número, para cuidar los 1.000 mensajes de servicio gratis por mes.',
     defaultValue: DEFAULT_NON_RECEIPT_REPLY,
     variables: ['{telefono_club}', '{email_club}', '{club}'],
+    previews: (form) => [
+      { label: 'Así lo recibe la persona', values: { club: form.club_nombre, telefono_club: form.club_telefono, email_club: form.club_email } },
+    ],
   },
 }
 
@@ -34,8 +78,9 @@ const receiptSummary = (channel, byChat) => {
   return configured ? `El recibo va ${configured}.` : 'No se envía recibo.'
 }
 
-function ReplyMessageModal({ field, opened, initialValue, error, onClose, onSave }) {
+function ReplyMessageModal({ field, opened, initialValue, error, form, whatsappAvailable, onClose, onSave }) {
   const [value, setValue] = useState(initialValue ?? '')
+  const textareaRef = useRef(null)
   const message = REPLY_MESSAGES[field]
 
   useEffect(() => {
@@ -49,6 +94,18 @@ function ReplyMessageModal({ field, opened, initialValue, error, onClose, onSave
     onClose()
   }
 
+  const insertVariable = (variable) => {
+    const textarea = textareaRef.current
+    const start = textarea?.selectionStart ?? value.length
+    const end = textarea?.selectionEnd ?? value.length
+    setValue(`${value.slice(0, start)}${variable}${value.slice(end)}`)
+    requestAnimationFrame(() => {
+      if (!textarea) return
+      textarea.focus()
+      textarea.setSelectionRange(start + variable.length, start + variable.length)
+    })
+  }
+
   return (
     <Modal opened={opened} onClose={onClose} centered size="lg" title={<Text fw={700} size="xl">{message.title}</Text>}>
       <div className="flex flex-col gap-4">
@@ -56,23 +113,44 @@ function ReplyMessageModal({ field, opened, initialValue, error, onClose, onSave
         <div className="flex flex-col gap-1.5">
           <label htmlFor={`modal-${field}`} className="text-sm font-semibold text-on-surface">Mensaje</label>
           <textarea
+            ref={textareaRef}
             id={`modal-${field}`}
-            rows={5}
+            rows={4}
             maxLength={1000}
             className="w-full resize-y rounded-lg border border-outline-variant/60 bg-surface-container-lowest px-3 py-2 text-base text-on-surface transition-colors focus:border-primary focus:outline-none"
             value={value}
             onChange={(event) => setValue(event.target.value)}
           />
           {error && <p className="text-sm font-medium text-error" role="alert">{error}</p>}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-on-surface-variant/80">
-            <span className="flex flex-wrap items-center gap-1">
-              Podés usar
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-on-surface-variant">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span>Insertar:</span>
               {message.variables.map((variable) => (
-                <code key={variable} className="rounded bg-surface-container-low px-1 py-0.5 font-mono text-primary">{variable}</code>
+                <button
+                  key={variable}
+                  type="button"
+                  title={VARIABLE_HINTS[variable]}
+                  aria-label={`Insertar ${variable}: ${VARIABLE_HINTS[variable]}`}
+                  onClick={() => insertVariable(variable)}
+                  className="cursor-pointer rounded-md border border-outline-variant/60 bg-surface-container-low px-2 py-0.5 font-mono text-sm text-primary transition-colors hover:border-primary hover:bg-primary/5"
+                >
+                  {variable}
+                </button>
               ))}
-            </span>
-            <span className="font-mono">{value.length}/1000</span>
+            </div>
+            <span className="tabular-nums">{value.length}/1000</span>
           </div>
+        </div>
+        <div className="flex flex-col gap-2">
+          <span className="text-sm font-semibold text-on-surface">Vista previa</span>
+          {message.previews(form, whatsappAvailable).map((preview) => (
+            <div key={preview.label} className="flex flex-col gap-1">
+              <span className="text-sm text-on-surface-variant">{preview.label}</span>
+              <p className="whitespace-pre-wrap rounded-lg border border-outline-variant/30 bg-surface-container-low px-3 py-2 text-base text-on-surface">
+                {fillReply(value, preview.values) || '—'}
+              </p>
+            </div>
+          ))}
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant/30 pt-4">
           <button type="button" className={SMALL_BUTTON_CLASSES.link} onClick={() => setValue(message.defaultValue)}>
@@ -298,6 +376,8 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
         opened={Boolean(openReply)}
         initialValue={openReply ? form[openReply] : ''}
         error={openReply ? errors[openReply] : ''}
+        form={form}
+        whatsappAvailable={whatsappAvailable}
         onClose={() => setOpenReply(null)}
         onSave={(value) => setField(openReply, value)}
       />
