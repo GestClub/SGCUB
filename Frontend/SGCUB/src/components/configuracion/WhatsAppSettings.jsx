@@ -14,7 +14,7 @@ export default function WhatsAppSettings({ form, errors, setField, whatsapp }) {
           idPrefix="whatsapp"
           field="whatsapp_habilitado"
           label="Habilitar el envío por WhatsApp"
-          description="Permite elegir WhatsApp como canal de las notificaciones. Solo se envía a quienes aceptaron recibir mensajes del club."
+          description="Permite elegir WhatsApp como canal de las notificaciones. Llega a quienes tienen un teléfono registrado."
           form={form}
           setField={setField}
         />

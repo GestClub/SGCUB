@@ -2,7 +2,7 @@ export const NEW_NOTICE_PATH = '/comunicaciones/nuevo-envio'
 
 export const CHANNELS = [
   { value: 'MAIL', icon: 'mail', label: 'Email', description: 'Llega al email del socio o, si es menor, al del familiar que recibe las notificaciones.' },
-  { value: 'WHATSAPP', icon: 'chat', label: 'WhatsApp', description: 'Plantilla aprobada por Meta. Llega a quienes aceptaron recibir mensajes de WhatsApp del club.' },
+  { value: 'WHATSAPP', icon: 'chat', label: 'WhatsApp', description: 'Plantilla aprobada por Meta. Llega a quienes tienen un teléfono registrado.' },
 ]
 
 export const ANNOUNCEMENT = 'COMUNICADO'

@@ -17,7 +17,7 @@ const CHANNELS = [
     value: 'WHATSAPP',
     icon: 'chat',
     label: 'WhatsApp',
-    description: 'Plantilla aprobada por Meta. Llega a quienes aceptaron recibir mensajes de WhatsApp del club.',
+    description: 'Plantilla aprobada por Meta. Llega a quienes tienen un teléfono registrado.',
   },
 ]
 
