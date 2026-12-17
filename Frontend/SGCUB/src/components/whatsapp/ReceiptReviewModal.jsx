@@ -13,7 +13,7 @@ import { formatPeriod } from '../shared/periodFormat'
 import { claseInput } from '../socios/socioForm'
 import { Campo } from '../socios/SocioFormFields'
 import ReceiptFilePreview from './ReceiptFilePreview'
-import { amountValue, isPending, senderName, todayInput } from './whatsappReceipts'
+import { amountValue, isPending, nameSearchText, senderName, todayInput } from './whatsappReceipts'
 
 const voucherNumber = (numero) => String(numero).padStart(8, '0')
 
@@ -105,9 +105,10 @@ const SuggestionItem = forwardRef(function SuggestionItem({ label, description, 
 
 const socioOption = (socio, description) => ({ value: String(socio.socio_id), label: socio.nombre, description })
 
-function SocioSelection({ suggestions, selected, onChange, multiple, onMultipleChange, showErrors, disabled }) {
+function SocioSelection({ suggestions, searchText, selected, onChange, multiple, onMultipleChange, showErrors, disabled }) {
   const phoneMatches = suggestions.filter((suggestion) => suggestion.por_telefono)
-  const [searching, setSearching] = useState(false)
+  const nameMatches = suggestions.filter((suggestion) => suggestion.por_nombre)
+  const [searching, setSearching] = useState(Boolean(searchText))
   const options = useMemo(() => [
     ...suggestions.map((suggestion) => socioOption(suggestion, suggestion.motivos.join(' · '))),
     ...selected
@@ -147,7 +148,10 @@ function SocioSelection({ suggestions, selected, onChange, multiple, onMultipleC
           disabled={disabled}
         />
       </div>
-      {phoneMatches.length > 1 && (
+      {nameMatches.length > 1 && (
+        <p className="text-sm text-on-surface-variant">El mensaje nombra a varios socios o jugadores. Elegí a quién corresponde el pago.</p>
+      )}
+      {nameMatches.length === 0 && phoneMatches.length > 1 && (
         <p className="text-sm text-on-surface-variant">El número es de un familiar asociado a varios socios o jugadores. Elegí a quién corresponde el pago.</p>
       )}
       {options.length > 0 && (multiple ? (
@@ -176,7 +180,7 @@ function SocioSelection({ suggestions, selected, onChange, multiple, onMultipleC
       ))}
       {showPicker ? (
         <div className="flex flex-col gap-1.5">
-          <SocioPicker compact includeInactive onSelect={pick} />
+          <SocioPicker compact includeInactive initialQuery={searchText} onSelect={pick} />
           {options.length > 0 && (
             <button type="button" onClick={() => setSearching(false)} disabled={disabled} className="self-start text-sm font-semibold text-primary hover:underline cursor-pointer">
               Cancelar búsqueda
@@ -332,8 +336,10 @@ function ConversationButton({ phone, clubName }) {
 }
 
 const initialSelection = (suggestions) => {
+  const nameMatches = suggestions.filter((suggestion) => suggestion.por_nombre)
   const phoneMatches = suggestions.filter((suggestion) => suggestion.por_telefono)
-  return phoneMatches.length === 1 ? [{ socio_id: phoneMatches[0].socio_id, nombre: phoneMatches[0].nombre }] : []
+  const candidates = nameMatches.length > 0 ? nameMatches : phoneMatches
+  return candidates.length === 1 ? [{ socio_id: candidates[0].socio_id, nombre: candidates[0].nombre }] : []
 }
 
 function ReviewForm({ receipt, onResolved }) {
@@ -445,6 +451,7 @@ function ReviewForm({ receipt, onResolved }) {
         <>
           <SocioSelection
             suggestions={receipt.socios_sugeridos}
+            searchText={nameSearchText(receipt)}
             selected={socios}
             onChange={setSocios}
             multiple={multiple}

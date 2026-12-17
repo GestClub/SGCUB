@@ -43,4 +43,16 @@ export const todayInput = () => {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
+const NAME_LIKE = /^[\p{L}'’ -]+$/u
+const NON_NAME_WORDS = new Set(['hola', 'buen', 'buenas', 'buenos', 'dia', 'día', 'tardes', 'noches', 'gracias', 'saludos', 'comprobante', 'transferencia', 'pago', 'cuota'])
+
+export const nameSearchText = (receipt) => {
+  if ((receipt.socios_sugeridos || []).some((suggestion) => suggestion.por_nombre)) return ''
+  const candidate = (receipt.observaciones || []).map((text) => text.trim()).find((text) => {
+    const words = text.split(/\s+/)
+    return NAME_LIKE.test(text) && words.length >= 2 && words.length <= 4 && !words.some((word) => NON_NAME_WORDS.has(word.toLowerCase()))
+  })
+  return candidate || ''
+}
+
 export const notifyReceiptsChanged = () => window.dispatchEvent(new CustomEvent(RECEIPTS_CHANGED_EVENT))
