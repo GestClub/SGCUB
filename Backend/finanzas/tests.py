@@ -6285,7 +6285,6 @@ class WhatsAppPaymentReceiptTest(PagoTestBase):
 		from whatsapp.tasks import send_payment_receipt
 
 		self.socio.persona.telefono = "2215551234"
-		self.socio.persona.acepta_whatsapp = True
 		self.socio.persona.save()
 		config = ConfiguracionGeneral.load()
 		config.whatsapp_habilitado = True
@@ -6320,7 +6319,6 @@ class WhatsAppDueReminderTest(PagoTestBase):
 		from configuracion.models import ConfiguracionGeneral
 		self.socio.persona.email = "juan.paz@example.com"
 		self.socio.persona.telefono = "2215551234"
-		self.socio.persona.acepta_whatsapp = True
 		self.socio.persona.save()
 		self.config = ConfiguracionGeneral.load()
 		self.config.notificar_recordatorio_vencimiento = True
@@ -6406,7 +6404,6 @@ class WhatsAppNoticeTest(PagoTestBase):
 		super().setUp()
 		from configuracion.models import ConfiguracionGeneral
 		self.socio.persona.telefono = "2215551234"
-		self.socio.persona.acepta_whatsapp = True
 		self.socio.persona.save()
 		config = ConfiguracionGeneral.load()
 		config.whatsapp_habilitado = True
@@ -6433,13 +6430,13 @@ class WhatsAppNoticeTest(PagoTestBase):
 		self.assertTrue(response.data["habilitado"])
 		self.assertIsNone(response.data["plantilla"])
 
-	def test_members_without_consent_or_debt_are_excluded_with_reason(self):
-		from whatsapp.contacts import NO_CONSENT
-		other = Socio.objects.create(persona=Persona.objects.create(nombre="Eva", apellido="Sol", dni="56789013", telefono="2215559999"))
+	def test_members_without_phone_or_debt_are_excluded_with_reason(self):
+		from whatsapp.contacts import NO_PHONE
+		other = Socio.objects.create(persona=Persona.objects.create(nombre="Eva", apellido="Sol", dni="56789013", telefono=""))
 
 		response = self.preview(uso="DEUDA", socios=[self.socio.pk, other.pk])
 		reasons = {item["socio"]: item["motivo"] for item in response.data["excluidos"]}
-		self.assertEqual(reasons, {other.pk: NO_CONSENT})
+		self.assertEqual(reasons, {other.pk: NO_PHONE})
 
 		self.agosto.estado_cuota = EstadoCuotaChoices.EN_FECHA
 		self.agosto.save(update_fields=["estado_cuota"])
@@ -6559,7 +6556,6 @@ class UnifiedNoticeTest(PagoTestBase):
 		from configuracion.models import ConfiguracionGeneral
 		self.socio.persona.email = "juan@test.com"
 		self.socio.persona.telefono = "2215551234"
-		self.socio.persona.acepta_whatsapp = True
 		self.socio.persona.save()
 		config = ConfiguracionGeneral.load()
 		config.club_telefono = "221 555-0000"

@@ -3,8 +3,7 @@ from dataclasses import dataclass
 from comunicaciones.services import full_name, whatsapp_phone_digits
 
 NO_PHONE = "No tiene un teléfono registrado"
-NO_CONSENT = "No aceptó recibir mensajes de WhatsApp del club"
-NO_FAMILY_CONSENT = "Socio menor de edad sin un familiar que haya aceptado recibir mensajes de WhatsApp"
+NO_FAMILY_PHONE = "Socio menor de edad sin un familiar con teléfono registrado"
 
 
 @dataclass(frozen=True)
@@ -26,7 +25,7 @@ def family_whatsapp_contact(jugador):
         key=lambda vinculo: (not vinculo.remitente_notificaciones, not vinculo.responsable_legal, vinculo.pk),
     )
     return next(
-        (vinculo for vinculo in vinculos if vinculo.persona.acepta_whatsapp and person_phone(vinculo.persona)),
+        (vinculo for vinculo in vinculos if person_phone(vinculo.persona)),
         None,
     )
 
@@ -36,8 +35,6 @@ def own_contact(persona):
     name = full_name(persona)
     if not phone:
         return WhatsAppContact(None, persona, persona.nombre.strip(), name, NO_PHONE)
-    if not persona.acepta_whatsapp:
-        return WhatsAppContact(None, persona, persona.nombre.strip(), name, NO_CONSENT)
     return WhatsAppContact(phone, persona, persona.nombre.strip(), name)
 
 
@@ -59,5 +56,5 @@ def resolve_whatsapp_contact(socio):
         contact = own_contact(persona)
         if contact.phone:
             return contact
-        return WhatsAppContact(None, persona, persona.nombre.strip(), full_name(persona), NO_FAMILY_CONSENT)
+        return WhatsAppContact(None, persona, persona.nombre.strip(), full_name(persona), NO_FAMILY_PHONE)
     return own_contact(persona)

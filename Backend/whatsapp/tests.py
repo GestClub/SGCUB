@@ -544,13 +544,13 @@ WHATSAPP_READY = {
 }
 
 
-def adult_member(phone="2215551234", accepts=True, dni="30111222"):
+def adult_member(phone="2215551234", dni="30111222"):
     from datetime import date
 
     from padron.models import Socio
 
     person = Persona.objects.create(
-        nombre="Ana", apellido="Paz", dni=dni, telefono=phone, acepta_whatsapp=accepts, fecha_nacimiento=date(1990, 1, 1)
+        nombre="Ana", apellido="Paz", dni=dni, telefono=phone, fecha_nacimiento=date(1990, 1, 1)
     )
     return Socio.objects.create(persona=person)
 
@@ -630,13 +630,20 @@ class NotificationChannelsTest(TestCase):
 
 
 class WhatsAppContactTest(TestCase):
-    def test_adult_without_consent_or_phone_fails_with_reason(self):
-        from .contacts import NO_CONSENT, NO_PHONE, resolve_whatsapp_contact
+    def test_adult_without_phone_fails_with_reason(self):
+        from .contacts import NO_PHONE, resolve_whatsapp_contact
 
-        self.assertEqual(resolve_whatsapp_contact(adult_member(accepts=False)).motivo, NO_CONSENT)
-        self.assertEqual(resolve_whatsapp_contact(adult_member(phone="", dni="30111223")).motivo, NO_PHONE)
+        self.assertEqual(resolve_whatsapp_contact(adult_member(phone="")).motivo, NO_PHONE)
 
-    def test_minor_goes_to_the_notification_sender_who_accepted(self):
+    def test_adult_with_phone_receives_without_explicit_consent(self):
+        from .contacts import resolve_whatsapp_contact
+
+        contact = resolve_whatsapp_contact(adult_member())
+
+        self.assertEqual(contact.phone, "5492215551234")
+        self.assertIsNone(contact.motivo)
+
+    def test_minor_goes_to_the_first_relative_with_phone(self):
         from datetime import date
 
         from padron.models import Categoria, Jugador, Socio, VinculoFamiliar
@@ -648,9 +655,9 @@ class WhatsAppContactTest(TestCase):
             socio=Socio.objects.create(persona=minor),
             categoria=Categoria.objects.create(nombre="Infantiles", anio_vigente=2026, genero="M"),
         )
-        father = Persona.objects.create(nombre="Luis", apellido="Paz", dni="28111222", telefono="2215550001", acepta_whatsapp=True)
-        mother = Persona.objects.create(nombre="Laura", apellido="Paz", dni="28111333", telefono="2215550002", acepta_whatsapp=True)
-        stranger = Persona.objects.create(nombre="Eva", apellido="Paz", dni="28111444", telefono="2215550003")
+        father = Persona.objects.create(nombre="Luis", apellido="Paz", dni="28111222", telefono="2215550001")
+        mother = Persona.objects.create(nombre="Laura", apellido="Paz", dni="28111333", telefono="2215550002")
+        stranger = Persona.objects.create(nombre="Eva", apellido="Paz", dni="28111444", telefono="")
         VinculoFamiliar.objects.create(jugador=player, persona=father, relacion="Padre", responsable_legal=True)
         VinculoFamiliar.objects.create(jugador=player, persona=stranger, relacion="Tía", remitente_notificaciones=True)
         VinculoFamiliar.objects.create(jugador=player, persona=mother, relacion="Madre", responsable_legal=True)
@@ -709,14 +716,14 @@ class WhatsAppQueueTest(TestCase):
         with patch("whatsapp.queue.build_message", return_value=message):
             return dispatch_batch(self.client_mock)
 
-    def test_member_without_consent_fails_when_queued(self):
-        self.member.persona.acepta_whatsapp = False
+    def test_member_without_phone_fails_when_queued(self):
+        self.member.persona.telefono = ""
         self.member.persona.save()
 
         delivery = self.enqueue()
 
         self.assertEqual(delivery.estado, EstadoNotificacion.FALLIDA)
-        self.assertIn("No aceptó", delivery.detalle_fallo)
+        self.assertIn("teléfono", delivery.detalle_fallo)
 
     def test_closed_window_sends_the_template_with_the_receipt(self):
         delivery = self.enqueue()

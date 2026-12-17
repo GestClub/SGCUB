@@ -1014,7 +1014,7 @@ class DocumentAlertChannelTest(APITestCase):
         EstadoDocumento.objects.get_or_create(nombre="Vencido")
         estado, _ = EstadoAdministrativo.objects.get_or_create(nombre="Activo")
         self.persona = Persona.objects.create(
-            nombre="Lia", apellido="Doc", dni="45111222", email="lia@example.com", telefono="2215551234", acepta_whatsapp=True,
+            nombre="Lia", apellido="Doc", dni="45111222", email="lia@example.com", telefono="2215551234",
         )
         self.socio = Socio.objects.create(persona=self.persona, estado_administrativo=estado)
         self.tipo = TipoDocumento.objects.create(nombre="Apto Físico", requiere_vencimiento=True)
