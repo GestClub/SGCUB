@@ -14,7 +14,7 @@ from configuracion.models import CanalReciboChoices, ConfiguracionGeneral
 from finanzas.pdf_utils import format_amount
 
 from .client import WhatsAppClient, WhatsAppError
-from .matching import suggest_socios
+from .matching import socios_named_in_texts, suggest_socios
 from .models import (
     ComprobanteTransferencia,
     DireccionMensaje,
@@ -141,6 +141,29 @@ def nearby_texts(message):
         ).order_by("creado_en", "pk")
         texts += [message_text(item) for item in nearby]
     return [text for text in texts if text]
+
+
+def earlier_texts(message):
+    sender = same_sender(message)
+    if sender is None:
+        return []
+    start = message.creado_en - LATE_TEXT_WINDOW
+    previous_receipt_at = (
+        ComprobanteTransferencia.objects.filter(sender, mensaje__creado_en__lt=message.creado_en)
+        .order_by("-mensaje__creado_en")
+        .values_list("mensaje__creado_en", flat=True)
+        .first()
+    )
+    if previous_receipt_at:
+        start = max(start, previous_receipt_at + LATE_TEXT_WINDOW)
+    earlier = MensajeWhatsApp.objects.filter(
+        sender,
+        direccion=DireccionMensaje.ENTRANTE,
+        tipo=TipoMensaje.TEXT,
+        creado_en__gte=start,
+        creado_en__lt=message.creado_en,
+    ).order_by("creado_en", "pk")
+    return [message_text(item) for item in earlier]
 
 
 def unique_texts(texts):
@@ -421,10 +444,13 @@ def process_group(messages, configuration, client, reader=None):
     files = [message for message in messages if is_receipt_file(message)]
     if files:
         reader = reader if reader is not None else get_receipt_reader()
+        texts = [*earlier_texts(files[0]), *texts]
         receipts = receipts_of_group(files, texts, configuration, client, reader)
         respond_to_receipts(receipts, configuration, client)
         return receipts[0] if len(receipts) == 1 else receipts
     if attach_late_texts(messages[0], unique_texts(texts)):
+        return None
+    if socios_named_in_texts(unique_texts(texts)):
         return None
     return answer_other_message(messages[0], configuration, client)
 

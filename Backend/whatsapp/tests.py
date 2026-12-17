@@ -1258,6 +1258,45 @@ class InboundReceiptTest(TestCase):
         self.assertIn(socio.pk, [item["socio_id"] for item in receipt.socios_sugeridos])
         self.assertEqual(len(self.replies()), 1)
 
+    def test_a_name_sent_before_the_receipt_is_used_to_suggest_the_socio(self):
+        from .inbound import process_inbound_groups
+        from .models import ComprobanteTransferencia
+
+        socio = Socio.objects.create(persona=Persona.objects.create(nombre="Tomás", apellido="Gómez", dni="45111222"))
+        self.group_message(8, "text", "Tomás Gómez")
+        process_inbound_groups(client=self.client_api, reader=self.reader())
+        self.assertEqual(self.replies(), [])
+
+        self.group_message(3)
+        process_inbound_groups(client=self.client_api, reader=self.reader())
+
+        receipt = ComprobanteTransferencia.objects.get()
+        self.assertEqual(receipt.observaciones, ["Tomás Gómez"])
+        self.assertIn(socio.pk, [item["socio_id"] for item in receipt.socios_sugeridos])
+        self.assertEqual(len(self.replies()), 1)
+
+    def test_a_text_already_added_to_a_previous_receipt_is_not_reused(self):
+        from .inbound import process_inbound_groups
+        from .models import ComprobanteTransferencia
+
+        self.group_message(12)
+        process_inbound_groups(client=self.client_api, reader=self.reader())
+        self.group_message(9, "text", "Es de Juli")
+        process_inbound_groups(client=self.client_api, reader=self.reader())
+        self.client_api.download_media.return_value = (b"other-bytes", "image/jpeg")
+        self.group_message(3)
+        process_inbound_groups(client=self.client_api, reader=self.reader(operation_number="OP2"))
+
+        first, second = ComprobanteTransferencia.objects.order_by("pk")
+        self.assertEqual(first.observaciones, ["Es de Juli"])
+        self.assertEqual(second.observaciones, [])
+
+    def test_a_lone_text_naming_a_socio_gets_no_default_answer(self):
+        Socio.objects.create(persona=Persona.objects.create(nombre="Tomás", apellido="Gómez", dni="45111222"))
+
+        self.assertIsNone(self.process(self.inbound("text", text="Es para Tomás Gómez")))
+        self.assertEqual(self.replies(), [])
+
     def test_several_receipts_get_a_single_answer_without_amount(self):
         from .inbound import process_inbound_groups
         from .models import ComprobanteTransferencia
