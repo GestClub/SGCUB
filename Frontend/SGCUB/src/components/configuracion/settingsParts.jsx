@@ -75,7 +75,7 @@ export function ToggleRow({ idPrefix = 'opcion', field, label, description, form
   const checked = Boolean(form[field])
   return (
     <li className="flex flex-col gap-2 py-2.5">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 has-[input:disabled]:opacity-60">
         <input
           id={id}
           type="checkbox"

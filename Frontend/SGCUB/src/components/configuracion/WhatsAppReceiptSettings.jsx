@@ -192,7 +192,7 @@ const ACKNOWLEDGEMENT_OPTIONS = [
 function AcknowledgementTiming({ form, setField, disabled }) {
   const current = Boolean(form.responder_al_recibir_comprobante)
   return (
-    <fieldset className="flex flex-col gap-2" disabled={disabled}>
+    <fieldset className="flex flex-col gap-2 disabled:opacity-60" disabled={disabled}>
       <legend className="mb-2 text-sm font-medium text-on-surface">¿Cuándo avisar que recibimos el comprobante?</legend>
       {ACKNOWLEDGEMENT_OPTIONS.map((option) => {
         const id = `aviso-recepcion-${option.value ? 'espera' : 'tarde'}`

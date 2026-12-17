@@ -109,11 +109,11 @@ function BirthdayMessageModal({ opened, initialValue, onClose, onSave, error }) 
             onChange={(e) => setValue(e.target.value)}
           />
           {error && <p className="text-sm font-medium text-error" role="alert">{error}</p>}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-on-surface-variant/80">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-on-surface-variant">
             <span>
               Podés usar <code className="bg-surface-container-low px-1 py-0.5 rounded text-primary font-mono">{'{nombre}'}</code> para el nombre del socio y <code className="bg-surface-container-low px-1 py-0.5 rounded text-primary font-mono">{'{club}'}</code> para el club.
             </span>
-            <span className="font-mono">{value.length}/1500</span>
+            <span className="tabular-nums">{value.length}/1500</span>
           </div>
         </div>
 
