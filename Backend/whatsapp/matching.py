@@ -17,6 +17,7 @@ FAMILY_DOCUMENT_SCORE = 30
 PAYER_NAME_SCORE = 20
 OBSERVATION_DOCUMENT_SCORE = 45
 OBSERVATION_NAME_SCORE = 40
+WORD = re.compile(r"\w+")
 DOCUMENT_IN_TEXT = re.compile(r"(?<!\d)(\d{1,2}\.?\d{3}\.?\d{3})(?!\d)")
 MAX_SUGGESTIONS = 5
 
@@ -25,11 +26,12 @@ class Suggestions:
     def __init__(self):
         self.items = {}
 
-    def add(self, socio_id, score, reason, by_phone=False):
+    def add(self, socio_id, score, reason, by_phone=False, by_name=False):
         if not socio_id:
             return
-        item = self.items.setdefault(socio_id, {"score": 0, "reasons": [], "by_phone": False})
+        item = self.items.setdefault(socio_id, {"score": 0, "reasons": [], "by_phone": False, "by_name": False})
         item["by_phone"] = item["by_phone"] or by_phone
+        item["by_name"] = item["by_name"] or by_name
         if reason not in item["reasons"]:
             item["score"] += score
             item["reasons"].append(reason)
@@ -85,17 +87,23 @@ def documents_in_texts(texts):
     return {match.replace(".", "") for text in texts for match in DOCUMENT_IN_TEXT.findall(text)}
 
 
+def first_word(value):
+    words = normalize_text(value).split()
+    return words[0] if words else ""
+
+
+def is_named_in(persona, terms):
+    first_name = first_word(persona.nombre)
+    first_surname = first_word(persona.apellido)
+    return bool(first_name and first_surname) and {first_name, first_surname} <= terms
+
+
 def socios_named_in_texts(texts):
-    terms = set(normalize_text(" ".join(texts)).split())
+    terms = set(WORD.findall(normalize_text(" ".join(texts))))
     if not terms:
         return []
     socios = Socio.objects.select_related("persona").only("socio_id", "persona__nombre", "persona__apellido")
-    matches = []
-    for socio in socios.iterator():
-        person_terms = set(normalize_text(f"{socio.persona.nombre} {socio.persona.apellido}").split())
-        if len(person_terms) > 1 and person_terms <= terms:
-            matches.append(socio.pk)
-    return matches
+    return [socio.pk for socio in socios.iterator() if is_named_in(socio.persona, terms)]
 
 
 def add_text_matches(suggestions, texts):
@@ -106,7 +114,7 @@ def add_text_matches(suggestions, texts):
             "El DNI del mensaje es del socio", "El DNI del mensaje es de un familiar ({nombre})",
         )
     for socio_id in socios_named_in_texts(texts):
-        suggestions.add(socio_id, OBSERVATION_NAME_SCORE, "El nombre del mensaje coincide")
+        suggestions.add(socio_id, OBSERVATION_NAME_SCORE, "Nombre indicado en el mensaje", by_name=True)
 
 
 def unpaid_cuotas(socio_id):
@@ -122,6 +130,10 @@ def unpaid_cuotas(socio_id):
         for cuota in cuotas
         if pending[cuota.pk] > 0
     ]
+
+
+def is_priority(item):
+    return item["by_phone"] or item["by_name"]
 
 
 def suggest_socios(phone="", bsuid="", receipt=None, texts=()):
@@ -152,14 +164,15 @@ def suggest_socios(phone="", bsuid="", receipt=None, texts=()):
     ranked = sorted(
         (socio_id for socio_id in suggestions.items if socio_id in socios),
         key=lambda socio_id: (
+            not suggestions.items[socio_id]["by_name"],
             not suggestions.items[socio_id]["by_phone"],
             -suggestions.items[socio_id]["score"],
             socios[socio_id].persona.apellido,
         ),
     )
-    phone_matches = [socio_id for socio_id in ranked if suggestions.items[socio_id]["by_phone"]]
-    others = [socio_id for socio_id in ranked if not suggestions.items[socio_id]["by_phone"]]
-    selected = phone_matches + others[: max(MAX_SUGGESTIONS - len(phone_matches), 0)]
+    priority = [socio_id for socio_id in ranked if is_priority(suggestions.items[socio_id])]
+    others = [socio_id for socio_id in ranked if not is_priority(suggestions.items[socio_id])]
+    selected = priority + others[: max(MAX_SUGGESTIONS - len(priority), 0)]
     return [
         {
             "socio_id": socio_id,
@@ -168,6 +181,7 @@ def suggest_socios(phone="", bsuid="", receipt=None, texts=()):
             "puntaje": suggestions.items[socio_id]["score"],
             "motivos": suggestions.items[socio_id]["reasons"],
             "por_telefono": suggestions.items[socio_id]["by_phone"],
+            "por_nombre": suggestions.items[socio_id]["by_name"],
         }
         for socio_id in selected
     ]

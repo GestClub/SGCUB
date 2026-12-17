@@ -6846,6 +6846,28 @@ class SuggestSociosTest(PagoTestBase):
 
 		self.assertEqual([item["socio_id"] for item in suggestions], [self.minor_socio.pk])
 
+	def test_first_name_and_surname_in_the_message_are_enough(self):
+		from whatsapp.matching import socios_named_in_texts
+
+		self.minor_socio.persona.nombre = "Tomás Agustín"
+		self.minor_socio.persona.apellido = "Paz Ruiz"
+		self.minor_socio.persona.save()
+
+		self.assertEqual(socios_named_in_texts(["Es la cuota de tomas paz."]), [self.minor_socio.pk])
+		self.assertEqual(socios_named_in_texts(["Es la cuota de Tomás"]), [])
+		self.assertEqual(socios_named_in_texts(["Es la cuota de Agustín Ruiz"]), [])
+
+	def test_a_name_in_the_message_comes_before_phone_matches(self):
+		from whatsapp.matching import suggest_socios
+
+		suggestions = suggest_socios("5492215551234", texts=["Pago de Tomás Paz"])
+
+		self.assertEqual(
+			[(item["socio_id"], item["por_nombre"], item["por_telefono"]) for item in suggestions],
+			[(self.minor_socio.pk, True, False), (self.socio.pk, False, True)],
+		)
+		self.assertEqual(suggestions[0]["motivos"], ["Nombre indicado en el mensaje"])
+
 	def test_unknown_payer_has_no_suggestions(self):
 		from whatsapp.matching import suggest_socios
 
