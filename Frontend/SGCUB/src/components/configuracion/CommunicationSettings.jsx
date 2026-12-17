@@ -1,22 +1,17 @@
 import { useState, useEffect } from 'react'
 import { Modal, Text } from '@mantine/core'
 import { IntegerInput } from './formattedInputs'
-import { BUTTON_CLASSES, SMALL_BUTTON_CLASSES, compactInputClass } from './settingsForm'
+import { BUTTON_CLASSES, RECEIPT_CHANNEL_OPTIONS, SMALL_BUTTON_CLASSES, compactInputClass } from './settingsForm'
 import { CompactField, CompactSelect, SettingsSection } from './settingsParts'
 import EmailTemplatesSettings from './EmailTemplatesSettings'
 import WhatsAppSettings from './WhatsAppSettings'
+import WhatsAppReceiptSettings from './WhatsAppReceiptSettings'
 import useWhatsAppStatus from '../../hooks/useWhatsAppStatus'
 
 const CHANNEL_OPTIONS = [
   { value: 'MAIL', label: 'Email', needsWhatsApp: false },
   { value: 'WHATSAPP', label: 'WhatsApp', needsWhatsApp: true },
   { value: 'AMBOS', label: 'Email y WhatsApp', needsWhatsApp: true },
-]
-
-const RECEIPT_CHANNEL_OPTIONS = [
-  { value: 'MAIL', label: 'Por email', needsWhatsApp: false },
-  { value: 'WHATSAPP', label: 'Por WhatsApp', needsWhatsApp: true },
-  { value: 'NINGUNO', label: 'No enviar', needsWhatsApp: false },
 ]
 
 const MENSAJE_CUMPLEANOS_DEFAULT = `¡Hola {nombre}!
@@ -50,12 +45,9 @@ const NOTIFICATIONS = [
   },
   {
     field: 'recibos_de_pago',
-    label: 'Recibos de pago',
-    description: 'Envía el recibo cada vez que se registra un pago, según cómo se registró.',
-    receiptChannels: [
-      { field: 'canal_recibo_pago_manual', label: 'Pagos registrados manualmente' },
-      { field: 'canal_recibo_pago_validado', label: 'Pagos validados (comprobantes de WhatsApp)' },
-    ],
+    label: 'Recibo de los pagos registrados manualmente',
+    description: 'Envía el recibo cada vez que se registra un pago desde el sistema. El de los comprobantes recibidos por WhatsApp se configura en su sección.',
+    receiptChannelField: 'canal_recibo_pago_manual',
   },
   {
     field: 'notificar_documentacion_por_vencer',
@@ -185,39 +177,35 @@ function ChannelSelect({ option, form, errors, setField, checked, whatsappAvaila
 }
 
 function ReceiptOption({ option, form, errors, setField, whatsappAvailable }) {
+  const field = option.receiptChannelField
+  const value = form[field] || 'NINGUNO'
+  const fallback = !whatsappAvailable && value === 'WHATSAPP'
   return (
     <li className="flex flex-col gap-2 py-2.5">
       <div className="flex flex-col gap-0.5 pl-7">
         <p className="text-base font-medium text-on-surface">{option.label}</p>
         <p className="text-sm text-on-surface-variant">{option.description}</p>
       </div>
-      <div className="flex flex-wrap items-start gap-4 pl-7">
-        {option.receiptChannels.map((channel) => {
-          const value = form[channel.field] || 'NINGUNO'
-          const fallback = !whatsappAvailable && value === 'WHATSAPP'
-          return (
-            <CompactField
-              key={channel.field}
-              id={channel.field}
-              label={channel.label}
-              error={errors[channel.field] || (fallback ? 'WhatsApp no está habilitado: por ahora sale por email.' : '')}
-            >
-              <CompactSelect
-                id={channel.field}
-                className="w-64"
-                value={value}
-                onChange={(event) => setField(channel.field, event.target.value)}
-                invalid={Boolean(errors[channel.field])}
-              >
-                {RECEIPT_CHANNEL_OPTIONS.map((item) => (
-                  <option key={item.value} value={item.value} disabled={item.needsWhatsApp && !whatsappAvailable && value !== item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </CompactSelect>
-            </CompactField>
-          )
-        })}
+      <div className="pl-7">
+        <CompactField
+          id={field}
+          label="Canal"
+          error={errors[field] || (fallback ? 'WhatsApp no está habilitado: por ahora sale por email.' : '')}
+        >
+          <CompactSelect
+            id={field}
+            className="w-48"
+            value={value}
+            onChange={(event) => setField(field, event.target.value)}
+            invalid={Boolean(errors[field])}
+          >
+            {RECEIPT_CHANNEL_OPTIONS.map((item) => (
+              <option key={item.value} value={item.value} disabled={item.needsWhatsApp && !whatsappAvailable && value !== item.value}>
+                {item.label}
+              </option>
+            ))}
+          </CompactSelect>
+        </CompactField>
       </div>
     </li>
   )
@@ -300,7 +288,7 @@ export default function CommunicationSettings({ config }) {
         title="Notificaciones automáticas"
       >
         <ul className="-my-2.5 divide-y divide-outline-variant/20">
-          {NOTIFICATIONS.map((option) => (option.receiptChannels ? (
+          {NOTIFICATIONS.map((option) => (option.receiptChannelField ? (
             <ReceiptOption
               key={option.field}
               option={option}
@@ -379,6 +367,8 @@ export default function CommunicationSettings({ config }) {
       <EmailTemplatesSettings />
 
       <WhatsAppSettings form={form} errors={errors} setField={setField} whatsapp={whatsapp} />
+
+      <WhatsAppReceiptSettings form={form} errors={errors} setField={setField} whatsappAvailable={whatsappAvailable} />
 
       <BirthdayMessageModal
         opened={birthdayModalOpen}

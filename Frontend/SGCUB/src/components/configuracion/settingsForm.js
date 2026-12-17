@@ -16,6 +16,12 @@ export const SMALL_BUTTON_CLASSES = {
   link: 'inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:text-primary/80 cursor-pointer',
 }
 
+export const RECEIPT_CHANNEL_OPTIONS = [
+  { value: 'MAIL', label: 'Por email', needsWhatsApp: false },
+  { value: 'WHATSAPP', label: 'Por WhatsApp', needsWhatsApp: true },
+  { value: 'NINGUNO', label: 'No enviar', needsWhatsApp: false },
+]
+
 const COMPACT_INPUT_BASE = 'w-full rounded-lg border bg-white px-3 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary/40 disabled:cursor-not-allowed disabled:bg-surface-container-low disabled:text-on-surface-variant'
 
 // small: lower controls for dense rows

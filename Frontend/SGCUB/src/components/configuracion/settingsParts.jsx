@@ -64,6 +64,31 @@ export function CompactField({ id, label, hint, help, error, className = '', chi
   )
 }
 
+export function ToggleRow({ idPrefix = 'opcion', field, label, description, form, setField, disabled = false, children }) {
+  const id = `${idPrefix}-${field}`
+  const checked = Boolean(form[field])
+  return (
+    <li className="flex flex-col gap-2 py-2.5">
+      <div className="flex items-center gap-3">
+        <input
+          id={id}
+          type="checkbox"
+          className="h-4 w-4 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed"
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => setField(field, event.target.checked)}
+          aria-describedby={`${id}-descripcion`}
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <label htmlFor={id} className="cursor-pointer text-base font-medium text-on-surface">{label}</label>
+          <p id={`${id}-descripcion`} className="text-sm text-on-surface-variant">{description}</p>
+        </div>
+      </div>
+      {children && <div className="flex flex-wrap gap-2 pl-7">{children}</div>}
+    </li>
+  )
+}
+
 export function CompactSelect({ invalid = false, small = false, className = '', children, ...props }) {
   return (
     <div className={`relative ${className}`}>
