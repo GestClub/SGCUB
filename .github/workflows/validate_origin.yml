@@ -1,0 +1,13 @@
+name: Validar rama origen
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  check-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Solo se aceptan PRs desde dev
+        if: github.head_ref != 'dev'
+        run: |
+          echo "Los PRs a main solo pueden venir de dev (origen: ${{ github.head_ref }})"
+          exit 1  
