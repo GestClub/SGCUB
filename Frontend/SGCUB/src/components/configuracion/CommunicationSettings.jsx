@@ -124,7 +124,7 @@ function BirthdayMessageModal({ opened, initialValue, onClose, onSave, error }) 
             onClick={handleReset}
           >
             <span className="material-symbols-outlined text-[16px]" aria-hidden="true">restart_alt</span>
-            Restablecer plantilla original
+            Restablecer el mensaje original
           </button>
           <div className="flex items-center gap-2 ml-auto">
             <button
@@ -156,7 +156,8 @@ function ChannelSelect({ option, form, errors, setField, checked, whatsappAvaila
     <CompactField
       id={id}
       label="Canal"
-      error={errors[id] || (needsUnavailableWhatsApp ? 'WhatsApp no está habilitado: por ahora sale solo por email.' : '')}
+      error={errors[id]}
+      notice={needsUnavailableWhatsApp ? 'WhatsApp no está habilitado: por ahora sale solo por email.' : ''}
     >
       <CompactSelect
         id={id}
@@ -190,7 +191,8 @@ function ReceiptOption({ option, form, errors, setField, whatsappAvailable }) {
         <CompactField
           id={field}
           label="Canal"
-          error={errors[field] || (fallback ? 'WhatsApp no está habilitado: por ahora sale por email.' : '')}
+          error={errors[field]}
+          notice={fallback ? 'WhatsApp no está habilitado: por ahora sale por email.' : ''}
         >
           <CompactSelect
             id={field}
@@ -346,7 +348,7 @@ export default function CommunicationSettings({ config }) {
               />
             </div>
           </CompactField>
-          <CompactField id="email_reserva_critica" label="Reservados para comprobantes de pago" error={errors.email_reserva_critica}>
+          <CompactField id="email_reserva_critica" label="Reservados para recibos de pago" error={errors.email_reserva_critica}>
             <div className="w-28">
               <IntegerInput
                 id="email_reserva_critica"
@@ -360,7 +362,7 @@ export default function CommunicationSettings({ config }) {
           </CompactField>
         </div>
         <p className="mt-4 text-sm text-on-surface-variant">
-          Gmail permite hasta 500 emails por día. Los avisos masivos se reparten en varios días para no superar el límite, y la reserva garantiza que los comprobantes de pago salgan siempre.
+          Gmail permite hasta 500 emails por día. Los avisos masivos se reparten en varios días para no superar el límite, y la reserva garantiza que los recibos de pago salgan siempre.
         </p>
       </SettingsSection>
 

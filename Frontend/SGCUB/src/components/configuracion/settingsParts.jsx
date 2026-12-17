@@ -50,7 +50,7 @@ export function BlockTitle({ children }) {
 }
 
 // Small field: label on top, the control, an optional help line and the error
-export function CompactField({ id, label, hint, help, error, className = '', children }) {
+export function CompactField({ id, label, hint, help, notice, error, className = '', children }) {
   return (
     <div className={`flex min-w-0 flex-col gap-1 ${className}`}>
       <label htmlFor={id} className="block text-xs font-medium text-on-surface">
@@ -59,6 +59,12 @@ export function CompactField({ id, label, hint, help, error, className = '', chi
       </label>
       {children}
       {help && !error && <p className="text-[11px] text-outline">{help}</p>}
+      {notice && !error && (
+        <p className="flex items-start gap-1 text-xs text-on-surface-variant" role="status">
+          <span className="material-symbols-outlined shrink-0 text-[16px] text-primary" aria-hidden="true">info</span>
+          {notice}
+        </p>
+      )}
       {error && <p className="text-xs font-medium text-error" role="alert">{error}</p>}
     </div>
   )

@@ -42,7 +42,7 @@ export default function WhatsAppSettings({ form, errors, setField, whatsapp }) {
             />
           </div>
         </CompactField>
-        <CompactField id="whatsapp_reserva_critica" label="Reservados para comprobantes de pago" error={errors.whatsapp_reserva_critica}>
+        <CompactField id="whatsapp_reserva_critica" label="Reservados para recibos de pago" error={errors.whatsapp_reserva_critica}>
           <div className="w-36">
             <IntegerInput
               id="whatsapp_reserva_critica"
@@ -56,7 +56,7 @@ export default function WhatsAppSettings({ form, errors, setField, whatsapp }) {
         </CompactField>
       </div>
       <p className="text-sm text-on-surface-variant">
-        Meta permite empezar con 250 destinatarios por día; el límite sube al verificar el negocio. Fuera de la ventana de 24 horas solo se pueden enviar plantillas aprobadas.
+        Meta permite empezar con 250 destinatarios por día; el límite sube al verificar el negocio. Pasadas 24 horas desde el último mensaje de la persona, solo se pueden enviar mensajes con plantillas aprobadas por Meta.
       </p>
     </SettingsSection>
   )

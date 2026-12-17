@@ -59,7 +59,7 @@ function MonthlySpending({ spending, error }) {
           ))}
         </ul>
       )}
-      <p className="text-xs text-on-surface-variant">Datos de la API de Meta (pricing analytics). Pueden tardar algunas horas en actualizarse.</p>
+      <p className="text-xs text-on-surface-variant">Datos informados por Meta. Pueden tardar algunas horas en actualizarse.</p>
     </div>
   )
 }
@@ -88,7 +88,7 @@ export default function WhatsAppIntegrationStatus({ whatsapp }) {
   if (!status.configurado) {
     return (
       <Notice tone="warning">
-        Faltan las credenciales de la API de WhatsApp en el servidor (variables WHATSAPP_ del archivo .env). Hasta configurarlas, todos los avisos salen por email.
+        Falta conectar el número de WhatsApp del club en el servidor. Pedíselo a quien administra el sistema; mientras tanto, todos los avisos salen por email.
       </Notice>
     )
   }

@@ -129,6 +129,10 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
         />
       </ul>
 
+      <p className="text-sm text-on-surface-variant">
+        Comprobante es lo que manda la persona por WhatsApp; recibo es lo que le envía el club cuando se valida el pago. Durante las 24 horas que siguen al último mensaje de la persona, el club puede responderle por el mismo chat sin plantilla.
+      </p>
+
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <CompactField id="club_cbu" label="CBU o CVU del club" help="Para advertir si la transferencia fue a otra cuenta." error={errors.club_cbu}>
           <input
@@ -175,7 +179,7 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
             idPrefix="comprobantes"
             field="responder_al_recibir_comprobante"
             label="Responder apenas llega el comprobante"
-            description="Si está desactivado, el aviso de recepción se envía solo si el comprobante sigue sin validar cuando faltan 30 minutos para que cierre la ventana de 24 horas."
+            description="Si está desactivado, el aviso se envía solo si el comprobante sigue sin validar media hora antes de que se cumplan las 24 horas."
             form={form}
             setField={setField}
             disabled={!processing}
@@ -192,7 +196,8 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
         <CompactField
           id="canal_recibo_pago_validado"
           label="Canal del recibo"
-          error={errors.canal_recibo_pago_validado || (channel === 'WHATSAPP' && !whatsappAvailable ? 'WhatsApp no está habilitado: por ahora sale por email.' : '')}
+          error={errors.canal_recibo_pago_validado}
+          notice={channel === 'WHATSAPP' && !whatsappAvailable ? 'WhatsApp no está habilitado: por ahora sale por email.' : ''}
         >
           <CompactSelect
             id="canal_recibo_pago_validado"
@@ -213,7 +218,7 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
             idPrefix="comprobantes"
             field="enviar_recibo_en_ventana"
             label="Enviar el recibo por el chat si se valida dentro de las 24 horas"
-            description="Manda el recibo en PDF al número que envió el comprobante, sin plantilla, en lugar del canal elegido arriba."
+            description="Manda el recibo en PDF por el mismo chat en el que llegó el comprobante, en lugar del canal elegido arriba."
             form={form}
             setField={setField}
             disabled={!processing}
