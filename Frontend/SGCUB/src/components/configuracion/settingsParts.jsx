@@ -34,7 +34,7 @@ export function SettingsSection({ icon, title, description, extra, flush = false
               <span className="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">{icon}</span>
               {title}
             </h3>
-            {description && <p className="mt-0.5 text-xs text-on-surface-variant">{description}</p>}
+            {description && <p className="mt-0.5 text-sm text-on-surface-variant">{description}</p>}
           </div>
           {extra && <div className="ml-auto flex shrink-0 items-center gap-2">{extra}</div>}
         </div>
@@ -53,19 +53,19 @@ export function BlockTitle({ children }) {
 export function CompactField({ id, label, hint, help, notice, error, className = '', children }) {
   return (
     <div className={`flex min-w-0 flex-col gap-1 ${className}`}>
-      <label htmlFor={id} className="block text-xs font-medium text-on-surface">
+      <label htmlFor={id} className="block text-sm font-medium text-on-surface">
         {label}
         {hint && <span className="ml-1 font-normal text-outline">{hint}</span>}
       </label>
       {children}
-      {help && !error && <p className="text-[11px] text-outline">{help}</p>}
+      {help && !error && <p className="text-sm text-on-surface-variant">{help}</p>}
       {notice && !error && (
-        <p className="flex items-start gap-1 text-xs text-on-surface-variant" role="status">
-          <span className="material-symbols-outlined shrink-0 text-[16px] text-primary" aria-hidden="true">info</span>
+        <p className="flex items-start gap-1.5 text-sm text-on-surface-variant" role="status">
+          <span className="material-symbols-outlined shrink-0 text-[18px] text-primary" aria-hidden="true">info</span>
           {notice}
         </p>
       )}
-      {error && <p className="text-xs font-medium text-error" role="alert">{error}</p>}
+      {error && <p className="text-sm font-medium text-error" role="alert">{error}</p>}
     </div>
   )
 }

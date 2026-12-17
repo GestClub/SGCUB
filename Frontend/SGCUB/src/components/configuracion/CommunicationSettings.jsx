@@ -240,7 +240,7 @@ function NotificationOption({ option, form, errors, setField, onOpenBirthdayModa
           )}
           {option.daysField && (
             <CompactField id={option.daysField} label="Días de anticipación" error={errors[option.daysField]}>
-              <div className="w-20">
+              <div className="w-24">
                 <IntegerInput
                   id={option.daysField}
                   unit="días"
