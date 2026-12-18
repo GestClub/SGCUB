@@ -6940,6 +6940,82 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(self.approve(fecha_operacion="2026-12-10", numero_operacion="OP9").status_code, 200)
 		self.assertEqual(self.receipt.pagos.get().observacion, "Transferencia del 10/12/2026 recibida por WhatsApp (operación OP9)")
 
+	def late_fee(self, cuota, number, amount):
+		from .models import ConceptoItemChoices
+		from .services import sync_cuota_charge
+
+		ItemCuota.objects.create(
+			cuota=cuota, concepto=ConceptoItemChoices.MORA, fecha_aplicacion=date(2026, 9, 21), monto=Decimal(amount), vencimiento=number,
+		)
+		cuota.recargos_aplicados = number
+		cuota.save(update_fields=["recargos_aplicados"])
+		sync_cuota_charge(cuota)
+
+	def mora_items(self, cuota):
+		from .models import ConceptoItemChoices
+
+		return list(ItemCuota.all_objects.filter(cuota=cuota, concepto=ConceptoItemChoices.MORA).values_list("vencimiento", flat=True))
+
+	def test_payment_made_before_the_due_date_settles_the_cuota_without_its_late_fees(self):
+		from .models import DetalleImputacion
+
+		self.late_fee(self.agosto, 1, "200.00")
+		self.late_fee(self.agosto, 2, "100.00")
+
+		data = self.client.get(
+			reverse("whatsapp-comprobantes-imputacion"), {"socios": str(self.socio.pk), "monto": "1000", "fecha": "2026-09-08"},
+		).data
+		self.assertEqual(
+			data["socios"][0]["cuotas"],
+			[{"cuota_id": self.agosto.pk, "periodo": "2026-08", "pendiente": "1000.00", "aplicado": "1000.00", "completa": True, "recargos_quitados": "300.00"}],
+		)
+		response = self.approve(monto="1000.00", fecha_operacion="2026-09-08")
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.agosto.refresh_from_db()
+		payment = self.receipt.pagos.get()
+		self.assertEqual((self.agosto.estado_cuota, self.agosto.recargos_aplicados), (EstadoCuotaChoices.PAGA, 0))
+		self.assertEqual(self.mora_items(self.agosto), [])
+		self.assertEqual(self.agosto.movimiento.monto, Decimal("1000.00"))
+		self.assertEqual(
+			list(DetalleImputacion.objects.filter(imputacion__movimiento_origen__pago=payment).values_list("concepto", flat=True)),
+			["CuotaSocial"],
+		)
+		self.assertEqual(
+			EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.RECARGO_NO_CORRESPONDE, entidad_id=self.agosto.pk).count(), 2,
+		)
+
+	def test_payment_between_due_dates_keeps_the_first_late_fee(self):
+		self.late_fee(self.agosto, 1, "200.00")
+		self.late_fee(self.agosto, 2, "100.00")
+
+		response = self.approve(monto="1200.00", fecha_operacion="2026-09-15")
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.agosto.refresh_from_db()
+		self.assertEqual((self.agosto.estado_cuota, self.agosto.recargos_aplicados), (EstadoCuotaChoices.PAGA, 1))
+		self.assertEqual(self.mora_items(self.agosto), [1])
+
+	def test_partial_payment_before_the_due_date_keeps_the_late_fees(self):
+		self.late_fee(self.agosto, 1, "200.00")
+
+		data = self.client.get(
+			reverse("whatsapp-comprobantes-imputacion"), {"socios": str(self.socio.pk), "monto": "500", "fecha": "2026-09-08"},
+		).data
+		self.assertEqual(
+			[(cuota["pendiente"], cuota["aplicado"], cuota["completa"], cuota["recargos_quitados"]) for cuota in data["socios"][0]["cuotas"]],
+			[("1200.00", "500.00", False, "0.00")],
+		)
+		self.assertEqual(self.approve(monto="500.00", fecha_operacion="2026-09-08").status_code, 200)
+		self.assertEqual(self.mora_items(self.agosto), [1])
+
+	def test_allocation_rejects_an_invalid_date(self):
+		response = self.client.get(
+			reverse("whatsapp-comprobantes-imputacion"), {"socios": str(self.socio.pk), "monto": "500", "fecha": "2026-02-30"},
+		)
+
+		self.assertEqual(response.status_code, 400)
+
 	def test_one_and_a_half_cuotas_of_one_member(self):
 		data = self.allocation([self.socio.pk], "1500").data
 

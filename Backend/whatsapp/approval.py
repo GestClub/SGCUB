@@ -9,7 +9,7 @@ from auditoria.services import AuditEntity, record_event
 from configuracion.models import ConfiguracionGeneral
 from finanzas.models import MedioPago
 from finanzas.pdf_utils import format_amount
-from finanzas.services import register_payment
+from finanzas.services import drop_late_fees_not_due, register_payment
 
 from .matching import AllocationError, allocate_payment
 from .models import ComprobanteTransferencia, EstadoComprobanteTransferencia, UsoPlantilla
@@ -96,11 +96,11 @@ def receipt_goes_by_chat(receipt):
     )
 
 
-def payment_parts(socio_ids, amount):
+def payment_parts(socio_ids, amount, paid_on):
     if len(set(socio_ids)) != len(socio_ids):
         raise ApprovalError("Elegiste el mismo socio más de una vez.")
     try:
-        allocation = allocate_payment(socio_ids, amount)
+        allocation = allocate_payment(socio_ids, amount, paid_on)
     except AllocationError as exc:
         raise ApprovalError(str(exc)) from exc
     surplus = Decimal(allocation["sobrante"])
@@ -123,8 +123,11 @@ def approve_receipt(
     note = (note or f"Transferencia del {operation_date:%d/%m/%Y} recibida por WhatsApp{operation}")[:200]
     by_chat = receipt_goes_by_chat(receipt)
     vouchers = []
-    for part in payment_parts(socio_ids, amount):
+    for part in payment_parts(socio_ids, amount, operation_date):
         part_amount = Decimal(part["monto"])
+        for cuota in part["cuotas"]:
+            if Decimal(cuota["recargos_quitados"]) > 0:
+                drop_late_fees_not_due(cuota["cuota_id"], operation_date, user)
         payment, voucher = register_payment(
             part["socio_id"],
             [cuota["cuota_id"] for cuota in part["cuotas"]],

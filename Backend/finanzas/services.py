@@ -1707,6 +1707,47 @@ def apply_cuota_surcharges(cuota_id, today=None, configuration=None, user=None):
         return surcharges
 
 
+def late_fees_not_due(cuota, paid_on):
+    """Late fees of due dates that had not passed yet on the day the socio paid."""
+    if paid_on is None or has_active_payments(cuota):
+        return []
+    items = list(cuota.items.all())
+    if any(item.concepto == ConceptoItemChoices.CONDONACION_MORA for item in items):
+        return []
+    due_dates = {1: cuota.fecha_venc1, 2: cuota.fecha_venc2}
+    return [
+        item for item in items
+        if item.concepto == ConceptoItemChoices.MORA and not item.es_descuento
+        and item.vencimiento in due_dates and paid_on <= due_dates[item.vencimiento]
+    ]
+
+
+def on_time_pending(cuota, pending, paid_on):
+    return pending - sum((item.monto for item in late_fees_not_due(cuota, paid_on)), Decimal("0.00"))
+
+
+def drop_late_fees_not_due(cuota_id, paid_on, user=None):
+    cuota = lock_cuota(cuota_id)
+    fees = late_fees_not_due(cuota, paid_on)
+    if not fees:
+        return []
+    ItemCuota.objects.filter(pk__in=[item.pk for item in fees]).delete()
+    cuota.recargos_aplicados = min(item.vencimiento for item in fees) - 1
+    cuota.save(update_fields=["recargos_aplicados"])
+    sync_cuota_charge(cuota)
+    for item in fees:
+        record_transaction(
+            Accion.RECARGO_NO_CORRESPONDE,
+            f"{surcharge_reason(item.vencimiento)} de la cuota {cuota.periodo} quitado: se pagó el {paid_on:%d/%m/%Y}",
+            user,
+            socio=cuota.movimiento.cuenta_corriente.socio,
+            amount=item.monto,
+            entity=cuota_entity(cuota),
+            detail={"cuota_id": cuota.pk, "vencimiento": item.vencimiento, "fecha_pago": paid_on.isoformat()},
+        )
+    return fees
+
+
 def stale_state_filter(today):
     return (
         Q(estado_cuota=EstadoCuotaChoices.EN_FECHA, fecha_venc1__lt=today)

@@ -19,6 +19,7 @@ class AccionAuditoriaChoices(models.TextChoices):
     CUOTA_REPROGRAMADA = "CuotaReprogramada", "Cuota reprogramada"
     CUOTA_ELIMINADA = "CuotaEliminada", "Cuota eliminada"
     RECARGO_APLICADO = "RecargoAplicado", "Recargo por mora aplicado"
+    RECARGO_NO_CORRESPONDE = "RecargoNoCorresponde", "Recargo por mora quitado: pagó en término"
     CONDONACION_MORA = "CondonacionMora", "Recargo por mora condonado"
     DESCUENTO_ASIGNADO = "DescuentoAsignado", "Descuento asignado"
     DESCUENTO_MODIFICADO = "DescuentoModificado", "Descuento modificado"

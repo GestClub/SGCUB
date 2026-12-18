@@ -28,6 +28,7 @@ ACTION_MODULES = {
         Accion.ITEM_ANULADO,
         Accion.CONDONACION_MORA,
         Accion.RECARGO_APLICADO,
+        Accion.RECARGO_NO_CORRESPONDE,
         Accion.CUOTA_CREADA,
         Accion.CUOTA_REPROGRAMADA,
         Accion.CUOTA_ELIMINADA,

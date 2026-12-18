@@ -5,6 +5,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils.dateparse import parse_date
 from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
@@ -322,6 +323,10 @@ def receipt_allocation(request):
     if not socio_ids or amount is None or amount <= 0:
         return Response({"detail": "Indicá los socios y el monto."}, status=400)
     try:
-        return Response(allocate_payment(socio_ids, amount))
+        paid_on = parse_date(request.query_params.get("fecha") or "")
+    except ValueError:
+        return Response({"detail": "La fecha no es válida."}, status=400)
+    try:
+        return Response(allocate_payment(socio_ids, amount, paid_on))
     except AllocationError as exc:
         return Response({"detail": str(exc)}, status=400)
