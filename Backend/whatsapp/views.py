@@ -309,6 +309,28 @@ def discard_receipt_view(request, pk):
     return Response(ComprobanteTransferenciaSerializer(_receipts().get(pk=receipt.pk)).data)
 
 
+def _socio_ids(request):
+    return [int(value) for value in request.query_params.get("socios", "").split(",") if value]
+
+
+@extend_schema(tags=["WhatsApp"], summary="Valor de la cuota más antigua de cada socio a la fecha de la transferencia")
+@api_view(["GET"])
+def receipt_suggested_amount(request):
+    from .matching import suggested_amount
+
+    try:
+        socio_ids = _socio_ids(request)
+    except ValueError:
+        return Response({"detail": "Los socios deben ser números."}, status=400)
+    try:
+        paid_on = parse_date(request.query_params.get("fecha") or "")
+    except ValueError:
+        paid_on = None
+    if not socio_ids or paid_on is None:
+        return Response({"detail": "Indicá los socios y la fecha."}, status=400)
+    return Response(suggested_amount(socio_ids, paid_on))
+
+
 @extend_schema(tags=["WhatsApp"], summary="Cómo se imputaría un comprobante entre los socios elegidos")
 @api_view(["GET"])
 def receipt_allocation(request):
@@ -316,7 +338,7 @@ def receipt_allocation(request):
     from .receipt_readers.base import parse_amount
 
     try:
-        socio_ids = [int(value) for value in request.query_params.get("socios", "").split(",") if value]
+        socio_ids = _socio_ids(request)
     except ValueError:
         return Response({"detail": "Los socios deben ser números."}, status=400)
     amount = parse_amount(request.query_params.get("monto"))

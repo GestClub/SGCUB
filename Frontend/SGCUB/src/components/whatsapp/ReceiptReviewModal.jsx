@@ -1,10 +1,9 @@
 import { forwardRef, useEffect, useMemo, useState } from 'react'
 import { Checkbox, Modal, MultiSelect, Select, Text, Textarea } from '@mantine/core'
 import { obtenerComprobantePdfBlob } from '../../api/comprobantes'
-import { approveWhatsAppReceipt, discardWhatsAppReceipt, getWhatsAppReceiptAllocation, rejectWhatsAppReceipt } from '../../api/whatsapp'
+import { approveWhatsAppReceipt, discardWhatsAppReceipt, getWhatsAppReceiptAllocation, getWhatsAppReceiptSuggestedAmount, rejectWhatsAppReceipt } from '../../api/whatsapp'
 import useClubName from '../../hooks/useClubName'
 import { openWhatsAppChat } from '../../utils/whatsapp'
-import ViewHistoryButton from '../auditoria/ViewHistoryButton'
 import ViewFinancesButton from '../finanzas/ViewFinancesButton'
 import WhatsAppComprobanteButton, { WhatsAppIcon } from '../finanzas/WhatsAppComprobanteButton'
 import { AmountInput, SECONDARY_BUTTON_CLASS, SUBMIT_BUTTON_CLASS } from '../finanzas/formParts'
@@ -68,13 +67,14 @@ const dateProblem = (date, maxDate) => {
   return ''
 }
 
-function OperationFields({ amount, onAmountChange, date, maxDate, onDateChange, number, onNumberChange, showErrors, disabled }) {
+function OperationFields({ amount, amountHint, onAmountChange, date, maxDate, onDateChange, number, onNumberChange, showErrors, disabled }) {
   const amountError = showErrors && !amountValue(amount) ? 'Ingresá el monto.' : ''
   const dateError = showErrors ? dateProblem(date, maxDate) : ''
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <Campo id="comprobante-monto" label="Monto" requerido error={amountError}>
         <AmountInput id="comprobante-monto" value={amount} onChange={onAmountChange} invalid={Boolean(amountError)} disabled={disabled} />
+        {amountHint && <p className="text-sm text-on-surface-variant">{amountHint}</p>}
       </Campo>
       <Campo id="comprobante-fecha" label="Fecha de operación" requerido error={dateError}>
         <input
@@ -204,6 +204,32 @@ function SocioSelection({ suggestions, searchText, selected, onChange, multiple,
       )}
     </div>
   )
+}
+
+function useSuggestedAmount(socioIds, date) {
+  const key = socioIds.length > 0 && date ? `${socioIds.join(',')}|${date}` : ''
+  const [state, setState] = useState({ key: '', data: null })
+
+  useEffect(() => {
+    if (!key) return undefined
+    let active = true
+    const [ids, paidOn] = key.split('|')
+    getWhatsAppReceiptSuggestedAmount(ids.split(','), paidOn)
+      .then((data) => active && setState({ key, data }))
+      .catch(() => active && setState({ key, data: null }))
+    return () => {
+      active = false
+    }
+  }, [key])
+
+  return key && state.key === key ? state.data : null
+}
+
+const suggestionHint = (suggestion) => {
+  const cuotas = suggestion?.cuotas ?? []
+  if (cuotas.length === 0) return ''
+  if (cuotas.length === 1) return `Valor de la cuota de ${formatPeriod(cuotas[0].periodo)} a la fecha de la transferencia.`
+  return 'Suma de la cuota más antigua de cada socio a la fecha de la transferencia.'
 }
 
 function useAllocation(socioIds, amount, date) {
@@ -364,7 +390,6 @@ function ResolvedSummary({ receipt, clubName, onClose }) {
               <div className="flex flex-wrap items-start gap-2">
                 <ViewVoucherButton voucherId={voucher.id} />
                 <ViewFinancesButton socio={{ socio_id: voucher.socio_id }} onNavigate={onClose} />
-                <ViewHistoryButton entidad={{ tipo: 'Pago', id: voucher.pago_id, etiqueta: voucher.codigo }} />
                 {vouchers.length > 1 && <SendVoucherButton voucher={voucher} clubName={clubName} variant="secondary" />}
               </div>
             </li>
@@ -405,6 +430,7 @@ const initialSelection = (suggestions) => {
 
 function ReviewForm({ receipt, onResolved }) {
   const [amount, setAmount] = useState(amountValue(receipt.monto))
+  const [amountEdited, setAmountEdited] = useState(receipt.monto != null)
   const [operationDate, setOperationDate] = useState(receipt.fecha_operacion || receipt.fecha_envio || todayInput())
   const [operationNumber, setOperationNumber] = useState(receipt.numero_operacion || '')
   const [multiple, setMultiple] = useState(false)
@@ -414,12 +440,19 @@ function ReviewForm({ receipt, onResolved }) {
   const [showErrors, setShowErrors] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const amountText = amountValue(amount)
   const socioIds = useMemo(() => socios.map((socio) => socio.socio_id), [socios])
   const validDate = !dateProblem(operationDate, receipt.fecha_envio)
+  const suggestion = useSuggestedAmount(amountEdited ? [] : socioIds, validDate ? operationDate : '')
+  const shownAmount = amountEdited || !suggestion ? amount : amountValue(suggestion.monto)
+  const amountText = amountValue(shownAmount)
   const allocation = useAllocation(socioIds, amountText, validDate ? operationDate : '')
   const operationReady = Boolean(amountText && validDate)
   const operationData = { monto: amountText, fecha_operacion: operationDate, numero_operacion: operationNumber.trim() }
+
+  const changeAmount = (value) => {
+    setAmountEdited(true)
+    setAmount(value)
+  }
 
   const submit = async (request, fallback) => {
     setBusy(true)
@@ -457,8 +490,9 @@ function ReviewForm({ receipt, onResolved }) {
     <div className="flex flex-col gap-4">
       <Warnings items={receipt.advertencias} />
       <OperationFields
-        amount={amount}
-        onAmountChange={setAmount}
+        amount={shownAmount}
+        amountHint={amountEdited ? '' : suggestionHint(suggestion)}
+        onAmountChange={changeAmount}
         date={operationDate}
         maxDate={receipt.fecha_envio}
         onDateChange={setOperationDate}

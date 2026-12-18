@@ -200,6 +200,16 @@ class AllocationError(ValueError):
     pass
 
 
+def suggested_amount(socio_ids, paid_on):
+    cuotas = []
+    for socio_id in socio_ids:
+        unpaid = unpaid_cuotas(socio_id, paid_on)
+        if unpaid:
+            cuotas.append({"socio_id": socio_id, "periodo": unpaid[0]["periodo"], "monto": unpaid[0]["pendiente_en_termino"]})
+    total = sum((Decimal(cuota["monto"]) for cuota in cuotas), Decimal("0.00"))
+    return {"monto": str(total), "cuotas": cuotas}
+
+
 def applied_to(cuota, remaining):
     pending = Decimal(cuota.pop("pendiente"))
     on_time = Decimal(cuota.pop("pendiente_en_termino"))

@@ -7015,6 +7015,30 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(self.approve(monto="500.00", fecha_operacion="2026-09-08").status_code, 200)
 		self.assertEqual(self.mora_items(self.agosto), [1])
 
+	def suggested(self, socios, fecha):
+		params = {"socios": ",".join(str(pk) for pk in socios), "fecha": fecha}
+		return self.client.get(reverse("whatsapp-comprobantes-monto-sugerido"), params)
+
+	def test_suggested_amount_depends_on_the_transfer_date(self):
+		self.late_fee(self.agosto, 1, "200.00")
+		self.late_fee(self.agosto, 2, "100.00")
+
+		amounts = [self.suggested([self.socio.pk], fecha).data["monto"] for fecha in ("2026-09-10", "2026-09-15", "2026-09-21")]
+
+		self.assertEqual(amounts, ["1000.00", "1200.00", "1300.00"])
+
+	def test_suggested_amount_adds_the_oldest_cuota_of_each_member(self):
+		other, _ = self.second_member("800.00", "800.00")
+
+		data = self.suggested([self.socio.pk, other.pk], "2026-09-01").data
+
+		self.assertEqual(data["monto"], "1800.00")
+		self.assertEqual([(cuota["periodo"], cuota["monto"]) for cuota in data["cuotas"]], [("2026-08", "1000.00"), ("2026-08", "800.00")])
+
+	def test_suggested_amount_needs_members_and_a_date(self):
+		self.assertEqual(self.suggested([self.socio.pk], "").status_code, 400)
+		self.assertEqual(self.suggested([], "2026-09-01").status_code, 400)
+
 	def test_allocation_rejects_an_invalid_date(self):
 		response = self.client.get(
 			reverse("whatsapp-comprobantes-imputacion"), {"socios": str(self.socio.pk), "monto": "500", "fecha": "2026-02-30"},
