@@ -1,4 +1,3 @@
-import logging
 from decimal import Decimal
 
 from django.db import transaction
@@ -9,13 +8,10 @@ from auditoria.services import AuditEntity, record_event
 from configuracion.models import ConfiguracionGeneral
 from finanzas.models import MedioPago
 from finanzas.pdf_utils import format_amount
-from finanzas.services import register_payment
+from finanzas.services import drop_late_fees_not_due, register_payment
 
 from .matching import AllocationError, allocate_payment
-from .models import ComprobanteTransferencia, EstadoComprobanteTransferencia, UsoPlantilla
-from .messages import plain_amount
-
-logger = logging.getLogger(__name__)
+from .models import ComprobanteTransferencia, EstadoComprobanteTransferencia
 
 PENDING_STATES = [
     EstadoComprobanteTransferencia.PENDIENTE_APROBACION,
@@ -66,7 +62,18 @@ def ensure_not_approved_before(receipt, amount):
         )
 
 
+def ensure_operation_date(receipt, operation_date):
+    from .inbound import sent_on
+
+    sent = sent_on(receipt.mensaje)
+    if operation_date > sent:
+        raise ApprovalError(
+            f"La fecha de operación no puede ser posterior al {sent:%d/%m/%Y}, el día en que se envió el comprobante."
+        )
+
+
 def apply_operation_data(receipt, amount, operation_date, operation_number):
+    ensure_operation_date(receipt, operation_date)
     receipt.monto = amount
     receipt.fecha_operacion = operation_date
     receipt.numero_operacion = (operation_number or "").strip()
@@ -85,11 +92,11 @@ def receipt_goes_by_chat(receipt):
     )
 
 
-def payment_parts(socio_ids, amount):
+def payment_parts(socio_ids, amount, paid_on):
     if len(set(socio_ids)) != len(socio_ids):
         raise ApprovalError("Elegiste el mismo socio más de una vez.")
     try:
-        allocation = allocate_payment(socio_ids, amount)
+        allocation = allocate_payment(socio_ids, amount, paid_on)
     except AllocationError as exc:
         raise ApprovalError(str(exc)) from exc
     surplus = Decimal(allocation["sobrante"])
@@ -109,11 +116,14 @@ def approve_receipt(
     if not payment_method:
         raise ApprovalError("No hay un medio de pago de transferencia habilitado.")
     operation = f" (operación {receipt.numero_operacion})" if receipt.numero_operacion else ""
-    note = (note or f"Transferencia recibida por WhatsApp{operation}")[:200]
+    note = (note or f"Transferencia del {operation_date:%d/%m/%Y} recibida por WhatsApp{operation}")[:200]
     by_chat = receipt_goes_by_chat(receipt)
     vouchers = []
-    for part in payment_parts(socio_ids, amount):
+    for part in payment_parts(socio_ids, amount, operation_date):
         part_amount = Decimal(part["monto"])
+        for cuota in part["cuotas"]:
+            if Decimal(cuota["recargos_quitados"]) > 0:
+                drop_late_fees_not_due(cuota["cuota_id"], operation_date, user)
         payment, voucher = register_payment(
             part["socio_id"],
             [cuota["cuota_id"] for cuota in part["cuotas"]],
@@ -152,6 +162,8 @@ def approve_receipt(
 def reject_receipt(receipt_id, reason, amount, operation_date, operation_number="", user=None, socio_ids=()):
     from padron.models import Socio
 
+    from .queue import enqueue_rejection_notice, whatsapp_available
+
     reason = (reason or "").strip()
     if not reason:
         raise ApprovalError("Ingresá el motivo del rechazo.")
@@ -177,8 +189,9 @@ def reject_receipt(receipt_id, reason, amount, operation_date, operation_number=
             detail={"telefono": receipt.telefono},
             user=user,
         )
-        if ConfiguracionGeneral.load().notificar_rechazo_comprobante and receipt.telefono:
-            transaction.on_commit(lambda: queue_rejection_notice(receipt.pk))
+        configuration = ConfiguracionGeneral.load()
+        if configuration.notificar_rechazo_comprobante and receipt.telefono and whatsapp_available(configuration):
+            enqueue_rejection_notice(receipt)
     return receipt
 
 
@@ -198,40 +211,3 @@ def discard_receipt(receipt_id, user=None):
             user=user,
         )
     return receipt
-
-
-def queue_rejection_notice(receipt_id):
-    from django_q.tasks import async_task
-
-    try:
-        async_task("whatsapp.tasks.notify_receipt_rejection", receipt_id)
-    except Exception:
-        logger.exception("WhatsApp: no se pudo encolar el aviso de rechazo del comprobante %s", receipt_id)
-
-
-def notify_receipt_rejection(receipt_id, client=None):
-    from .client import WhatsAppClient
-    from .inbound import reader_name
-    from .services import approved_template, is_service_window_open, send_template_message, send_text_message
-
-    receipt = ComprobanteTransferencia.objects.select_related("mensaje__persona").filter(pk=receipt_id).first()
-    if receipt is None or receipt.estado != EstadoComprobanteTransferencia.RECHAZADO or not receipt.telefono:
-        return None
-    client = client or WhatsAppClient()
-    reader = reader_name(receipt.mensaje) or "socio"
-    amount = plain_amount(receipt.monto) if receipt.monto is not None else "-"
-    sent_on = timezone.localtime(receipt.mensaje.creado_en).strftime("%d/%m/%Y")
-    reason = receipt.motivo_rechazo.replace("\n", " ")
-    if is_service_window_open(receipt.telefono, receipt.bsuid):
-        text = (
-            f"Hola *{reader}*, no pudimos validar el comprobante de transferencia por *${amount}* enviado el *{sent_on}*.\n"
-            f"*Motivo:* {reason}.\n\nPor favor, comunicate con la secretaría del club."
-        )
-        return send_text_message(receipt.telefono, text, client=client, person=receipt.mensaje.persona)
-    template = approved_template(UsoPlantilla.COMPROBANTE_RECHAZADO)
-    if template is None:
-        logger.warning("WhatsApp: no hay plantilla aprobada para avisar el rechazo del comprobante %s", receipt.pk)
-        return None
-    return send_template_message(
-        receipt.telefono, template, [reader, amount, sent_on, reason], client=client, person=receipt.mensaje.persona
-    )

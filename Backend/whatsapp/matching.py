@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from documental.services import normalize_text
 from finanzas.models import Cuota, EstadoCuotaChoices
-from finanzas.services import pending_amounts
+from finanzas.services import on_time_pending, pending_amounts
 from padron.models import Persona, Socio, VinculoFamiliar
 
 from .models import ComprobanteTransferencia, EstadoComprobanteTransferencia
@@ -117,7 +117,7 @@ def add_text_matches(suggestions, texts):
         suggestions.add(socio_id, OBSERVATION_NAME_SCORE, "Nombre indicado en el mensaje", by_name=True)
 
 
-def unpaid_cuotas(socio_id):
+def unpaid_cuotas(socio_id, paid_on=None):
     cuotas = list(
         Cuota.objects.filter(movimiento__cuenta_corriente__socio_id=socio_id)
         .exclude(estado_cuota=EstadoCuotaChoices.PAGA)
@@ -126,7 +126,12 @@ def unpaid_cuotas(socio_id):
     )
     pending = pending_amounts(cuotas)
     return [
-        {"cuota_id": cuota.pk, "periodo": cuota.periodo, "pendiente": str(pending[cuota.pk])}
+        {
+            "cuota_id": cuota.pk,
+            "periodo": cuota.periodo,
+            "pendiente": str(pending[cuota.pk]),
+            "pendiente_en_termino": str(on_time_pending(cuota, pending[cuota.pk], paid_on)),
+        }
         for cuota in cuotas
         if pending[cuota.pk] > 0
     ]
@@ -195,22 +200,40 @@ class AllocationError(ValueError):
     pass
 
 
-def allocate_payment(socio_ids, amount):
+def suggested_amount(socio_ids, paid_on):
+    cuotas = []
+    for socio_id in socio_ids:
+        unpaid = unpaid_cuotas(socio_id, paid_on)
+        if unpaid:
+            cuotas.append({"socio_id": socio_id, "periodo": unpaid[0]["periodo"], "monto": unpaid[0]["pendiente_en_termino"]})
+    total = sum((Decimal(cuota["monto"]) for cuota in cuotas), Decimal("0.00"))
+    return {"monto": str(total), "cuotas": cuotas}
+
+
+def applied_to(cuota, remaining):
+    pending = Decimal(cuota.pop("pendiente"))
+    on_time = Decimal(cuota.pop("pendiente_en_termino"))
+    if 0 < on_time < pending and remaining >= on_time:
+        return {**cuota, "pendiente": str(on_time), "aplicado": str(on_time), "completa": True, "recargos_quitados": str(pending - on_time)}
+    applied = min(pending, remaining)
+    return {**cuota, "pendiente": str(pending), "aplicado": str(applied), "completa": applied == pending, "recargos_quitados": "0.00"}
+
+
+def allocate_payment(socio_ids, amount, paid_on=None):
     socios = {socio.pk: socio for socio in Socio.objects.filter(pk__in=socio_ids).select_related("persona")}
     missing = [socio_id for socio_id in socio_ids if socio_id not in socios]
     if missing:
         raise AllocationError("Uno de los socios elegidos no existe.")
     parts = [{"socio_id": socio_id, "nombre": socio_name(socios[socio_id]), "monto": Decimal("0.00"), "cuotas": []} for socio_id in socio_ids]
-    queues = [unpaid_cuotas(socio_id) for socio_id in socio_ids]
+    queues = [unpaid_cuotas(socio_id, paid_on) for socio_id in socio_ids]
     remaining = amount
     while remaining > 0 and any(queues):
         for part, queue in zip(parts, queues):
             if remaining <= 0 or not queue:
                 continue
-            cuota = queue.pop(0)
-            pending = Decimal(cuota["pendiente"])
-            applied = min(pending, remaining)
-            part["cuotas"].append({**cuota, "aplicado": str(applied), "completa": applied == pending})
+            cuota = applied_to(queue.pop(0), remaining)
+            applied = Decimal(cuota["aplicado"])
+            part["cuotas"].append(cuota)
             part["monto"] += applied
             remaining -= applied
     for part in parts:

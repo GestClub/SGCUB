@@ -226,11 +226,15 @@ def save_file(receipt, file_bytes, mime_type, media):
     receipt.archivo.save(filename, ContentFile(file_bytes), save=False)
 
 
+def sent_on(message):
+    return timezone.localdate(message.creado_en)
+
+
 def apply_reading(receipt, data):
     receipt.datos_extraidos = data.raw
     receipt.proveedor_lectura = data.provider
     receipt.monto = data.amount
-    receipt.fecha_operacion = data.operation_date
+    receipt.fecha_operacion = data.operation_date or sent_on(receipt.mensaje)
     receipt.numero_operacion = data.operation_number
     receipt.cuit_origen = data.payer_cuit
     receipt.nombre_origen = data.payer_name
@@ -329,6 +333,7 @@ def acknowledge_on_arrival(receipts, configuration, client):
 def leave_for_manual_review(receipt, configuration, client, notify=True):
     message = receipt.mensaje
     receipt.proveedor_lectura = MANUAL_PROVIDER
+    receipt.fecha_operacion = receipt.fecha_operacion or sent_on(message)
     receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, None, observations_of(receipt))
     receipt.advertencias = receipt_warnings(receipt, configuration)
     receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
@@ -348,7 +353,8 @@ def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader, 
         logger.warning("WhatsApp: no se pudo leer el comprobante %s: %s", receipt.pk, exc)
         receipt.estado = EstadoComprobanteTransferencia.RECIBIDO
         receipt.advertencias = [str(exc)]
-        receipt.save(update_fields=["estado", "advertencias", "actualizado_en"])
+        receipt.fecha_operacion = receipt.fecha_operacion or sent_on(message)
+        receipt.save(update_fields=["estado", "advertencias", "fecha_operacion", "actualizado_en"])
         return receipt
     apply_reading(receipt, data)
     original = operation_duplicate(receipt) if data.is_receipt else None

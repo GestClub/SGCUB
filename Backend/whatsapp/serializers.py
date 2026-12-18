@@ -3,7 +3,7 @@ from rest_framework import serializers
 from comunicaciones.models import EnvioNotificacion
 from comunicaciones.services import full_name
 
-from .inbound import observations_of
+from .inbound import observations_of, sent_on
 from .models import ComprobanteTransferencia, MensajeWhatsApp, PlantillaWhatsApp
 
 
@@ -108,12 +108,14 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
     recibos = serializers.SerializerMethodField()
     observaciones = serializers.SerializerMethodField()
     socios = serializers.SerializerMethodField()
+    fecha_envio = serializers.SerializerMethodField()
 
     class Meta:
         model = ComprobanteTransferencia
         fields = [
             "id",
             "creado_en",
+            "fecha_envio",
             "telefono",
             "nombre_perfil",
             "persona_nombre",
@@ -160,6 +162,7 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
 
     def get_recibos(self, receipt):
         from finanzas.models import Comprobante
+        from finanzas.services import receipt_code, socio_detail
 
         vouchers = Comprobante.objects.filter(pago__in=receipt.pagos.all()).select_related(
             "pago__movimiento__cuenta_corriente__socio__persona"
@@ -168,7 +171,11 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
             {
                 "id": voucher.pk,
                 "numero": voucher.numero,
+                "codigo": receipt_code(voucher),
+                "pago_id": voucher.pago_id,
+                "socio_id": voucher.pago.movimiento.cuenta_corriente.socio_id,
                 "socio": full_name(voucher.pago.movimiento.cuenta_corriente.socio.persona),
+                "socio_detalle": socio_detail(voucher.pago.movimiento.cuenta_corriente.socio),
                 "monto": str(voucher.monto_total),
             }
             for voucher in vouchers
@@ -179,3 +186,6 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
 
     def get_observaciones(self, receipt):
         return observations_of(receipt)
+
+    def get_fecha_envio(self, receipt):
+        return sent_on(receipt.mensaje).isoformat()

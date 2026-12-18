@@ -1,10 +1,11 @@
 import { forwardRef, useEffect, useMemo, useState } from 'react'
 import { Checkbox, Modal, MultiSelect, Select, Text, Textarea } from '@mantine/core'
-import { approveWhatsAppReceipt, discardWhatsAppReceipt, getWhatsAppReceiptAllocation, rejectWhatsAppReceipt } from '../../api/whatsapp'
+import { obtenerComprobantePdfBlob } from '../../api/comprobantes'
+import { approveWhatsAppReceipt, discardWhatsAppReceipt, getWhatsAppReceiptAllocation, getWhatsAppReceiptSuggestedAmount, rejectWhatsAppReceipt } from '../../api/whatsapp'
 import useClubName from '../../hooks/useClubName'
 import { openWhatsAppChat } from '../../utils/whatsapp'
-import ComprobanteDetailModal from '../finanzas/ComprobanteDetailModal'
-import { WhatsAppIcon } from '../finanzas/WhatsAppComprobanteButton'
+import ViewFinancesButton from '../finanzas/ViewFinancesButton'
+import WhatsAppComprobanteButton, { WhatsAppIcon } from '../finanzas/WhatsAppComprobanteButton'
 import { AmountInput, SECONDARY_BUTTON_CLASS, SUBMIT_BUTTON_CLASS } from '../finanzas/formParts'
 import SocioPicker from '../finanzas/SocioPicker'
 import { formatAmount, formatDate, formatReceiptPhone, getErrorMessage } from '../personas/format'
@@ -60,19 +61,27 @@ function Observations({ items }) {
   )
 }
 
-function OperationFields({ amount, onAmountChange, date, onDateChange, number, onNumberChange, showErrors, disabled }) {
+const dateProblem = (date, maxDate) => {
+  if (!date) return 'Ingresá la fecha.'
+  if (maxDate && date > maxDate) return `No puede ser posterior al ${formatDate(maxDate)}, el día en que se envió el comprobante.`
+  return ''
+}
+
+function OperationFields({ amount, amountHint, onAmountChange, date, maxDate, onDateChange, number, onNumberChange, showErrors, disabled }) {
   const amountError = showErrors && !amountValue(amount) ? 'Ingresá el monto.' : ''
-  const dateError = showErrors && !date ? 'Ingresá la fecha.' : ''
+  const dateError = showErrors ? dateProblem(date, maxDate) : ''
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <Campo id="comprobante-monto" label="Monto" requerido error={amountError}>
         <AmountInput id="comprobante-monto" value={amount} onChange={onAmountChange} invalid={Boolean(amountError)} disabled={disabled} />
+        {amountHint && <p className="text-sm text-on-surface-variant">{amountHint}</p>}
       </Campo>
       <Campo id="comprobante-fecha" label="Fecha de operación" requerido error={dateError}>
         <input
           id="comprobante-fecha"
           type="date"
           value={date}
+          max={maxDate || undefined}
           onChange={(event) => onDateChange(event.target.value)}
           aria-invalid={Boolean(dateError) || undefined}
           className={claseInput(Boolean(dateError))}
@@ -197,16 +206,35 @@ function SocioSelection({ suggestions, searchText, selected, onChange, multiple,
   )
 }
 
-function useAllocation(socioIds, amount) {
-  const key = socioIds.length > 0 && amount ? `${socioIds.join(',')}|${amount}` : ''
+function useSuggestedAmount(socioIds, date) {
+  const key = socioIds.length > 0 && date ? `${socioIds.join(',')}|${date}` : ''
+  const [state, setState] = useState({ key: '', data: null })
+
+  useEffect(() => {
+    if (!key) return undefined
+    let active = true
+    const [ids, paidOn] = key.split('|')
+    getWhatsAppReceiptSuggestedAmount(ids.split(','), paidOn)
+      .then((data) => active && setState({ key, data }))
+      .catch(() => active && setState({ key, data: null }))
+    return () => {
+      active = false
+    }
+  }, [key])
+
+  return key && state.key === key ? state.data : null
+}
+
+function useAllocation(socioIds, amount, date) {
+  const key = socioIds.length > 0 && amount ? `${socioIds.join(',')}|${amount}|${date}` : ''
   const [state, setState] = useState({ key: '', data: null, error: '' })
 
   useEffect(() => {
     if (!key) return undefined
     let active = true
-    const [ids, value] = key.split('|')
+    const [ids, value, paidOn] = key.split('|')
     const timer = setTimeout(() => {
-      getWhatsAppReceiptAllocation(ids.split(','), value)
+      getWhatsAppReceiptAllocation(ids.split(','), value, paidOn || undefined)
         .then((data) => active && setState({ key, data, error: '' }))
         .catch((requestError) => active && setState({ key, data: null, error: getErrorMessage(requestError, 'No se pudo calcular la imputación.') }))
     }, 300)
@@ -254,6 +282,9 @@ function AllocationPreview({ allocation, multiple }) {
                   <span className="text-on-surface">
                     {formatPeriod(cuota.periodo)}
                     <span className="text-on-surface-variant">{cuota.completa ? ' · completa' : ' · pago parcial'}</span>
+                    {Number(cuota.recargos_quitados) > 0 && (
+                      <span className="text-on-surface-variant"> · sin recargos de {formatAmount(cuota.recargos_quitados)}, pagó en término</span>
+                    )}
                   </span>
                   <span className="tabular-nums text-on-surface-variant">
                     {cuota.completa ? formatAmount(cuota.aplicado) : `${formatAmount(cuota.aplicado)} de ${formatAmount(cuota.pendiente)}`}
@@ -273,7 +304,54 @@ function AllocationPreview({ allocation, multiple }) {
   )
 }
 
-function ResolvedSummary({ receipt, onShowVoucher }) {
+function ViewVoucherButton({ voucherId }) {
+  const [opening, setOpening] = useState(false)
+  const [error, setError] = useState('')
+
+  const open = async () => {
+    const tab = window.open('', '_blank')
+    setOpening(true)
+    setError('')
+    try {
+      const url = URL.createObjectURL(await obtenerComprobantePdfBlob(voucherId))
+      if (tab) tab.location.href = url
+      else window.open(url, '_blank')
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch {
+      tab?.close()
+      setError('No se pudo abrir el recibo.')
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      <button type="button" onClick={open} disabled={opening} className={SECONDARY_BUTTON_CLASS}>
+        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">picture_as_pdf</span>
+        {opening ? 'Abriendo...' : 'Ver recibo'}
+      </button>
+      {error && <p className="text-sm text-error" role="alert">{error}</p>}
+    </div>
+  )
+}
+
+const approvedVouchers = (receipt) => (receipt.estado === 'APROBADO' ? receipt.recibos || [] : [])
+
+function SendVoucherButton({ voucher, clubName, variant }) {
+  return (
+    <WhatsAppComprobanteButton
+      socio={voucher.socio_detalle}
+      comprobanteId={voucher.id}
+      comprobanteCodigo={voucher.codigo}
+      montoTotal={voucher.monto}
+      clubNombre={clubName}
+      variant={variant}
+    />
+  )
+}
+
+function ResolvedSummary({ receipt, clubName, onClose }) {
   const vouchers = receipt.recibos || []
   if (receipt.estado === 'NO_ES_COMPROBANTE') {
     return (
@@ -297,15 +375,16 @@ function ResolvedSummary({ receipt, onShowVoucher }) {
       {vouchers.length > 0 && (
         <ul className="flex flex-col divide-y divide-outline-variant/20 rounded-lg border border-outline-variant/30">
           {vouchers.map((voucher) => (
-            <li key={voucher.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <li key={voucher.id} className="flex flex-col gap-3 px-3 py-3">
               <span className="flex flex-col">
                 <span className="text-on-surface">Recibo N° <strong>{voucherNumber(voucher.numero)}</strong></span>
                 <span className="text-sm text-on-surface-variant">{voucher.socio} · {formatAmount(voucher.monto)}</span>
               </span>
-              <button type="button" onClick={() => onShowVoucher(voucher.id)} className={SECONDARY_BUTTON_CLASS}>
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">receipt</span>
-                Ver recibo
-              </button>
+              <div className="flex flex-wrap items-start gap-2">
+                <ViewVoucherButton voucherId={voucher.id} />
+                <ViewFinancesButton socio={{ socio_id: voucher.socio_id }} onNavigate={onClose} />
+                {vouchers.length > 1 && <SendVoucherButton voucher={voucher} clubName={clubName} variant="secondary" />}
+              </div>
             </li>
           ))}
         </ul>
@@ -344,7 +423,8 @@ const initialSelection = (suggestions) => {
 
 function ReviewForm({ receipt, onResolved }) {
   const [amount, setAmount] = useState(amountValue(receipt.monto))
-  const [operationDate, setOperationDate] = useState(receipt.fecha_operacion || todayInput())
+  const [amountEdited, setAmountEdited] = useState(receipt.monto != null)
+  const [operationDate, setOperationDate] = useState(receipt.fecha_operacion || receipt.fecha_envio || todayInput())
   const [operationNumber, setOperationNumber] = useState(receipt.numero_operacion || '')
   const [multiple, setMultiple] = useState(false)
   const [socios, setSocios] = useState(() => initialSelection(receipt.socios_sugeridos))
@@ -353,11 +433,19 @@ function ReviewForm({ receipt, onResolved }) {
   const [showErrors, setShowErrors] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const amountText = amountValue(amount)
   const socioIds = useMemo(() => socios.map((socio) => socio.socio_id), [socios])
-  const allocation = useAllocation(socioIds, amountText)
-  const operationReady = Boolean(amountText && operationDate)
+  const validDate = !dateProblem(operationDate, receipt.fecha_envio)
+  const suggestion = useSuggestedAmount(amountEdited ? [] : socioIds, validDate ? operationDate : '')
+  const shownAmount = amountEdited || !suggestion ? amount : amountValue(suggestion.monto)
+  const amountText = amountValue(shownAmount)
+  const allocation = useAllocation(socioIds, amountText, validDate ? operationDate : '')
+  const operationReady = Boolean(amountText && validDate)
   const operationData = { monto: amountText, fecha_operacion: operationDate, numero_operacion: operationNumber.trim() }
+
+  const changeAmount = (value) => {
+    setAmountEdited(true)
+    setAmount(value)
+  }
 
   const submit = async (request, fallback) => {
     setBusy(true)
@@ -395,9 +483,11 @@ function ReviewForm({ receipt, onResolved }) {
     <div className="flex flex-col gap-4">
       <Warnings items={receipt.advertencias} />
       <OperationFields
-        amount={amount}
-        onAmountChange={setAmount}
+        amount={shownAmount}
+        amountHint={amountEdited ? '' : ''}
+        onAmountChange={changeAmount}
         date={operationDate}
+        maxDate={receipt.fecha_envio}
         onDateChange={setOperationDate}
         number={operationNumber}
         onNumberChange={setOperationNumber}
@@ -485,14 +575,13 @@ function ReviewForm({ receipt, onResolved }) {
 
 export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, onResolved }) {
   const [receipt, setReceipt] = useState(initialReceipt)
-  const [voucherId, setVoucherId] = useState(null)
   const clubName = useClubName()
+  const vouchers = approvedVouchers(receipt)
   const sender = useMemo(() => [senderName(receipt), receipt.telefono && formatReceiptPhone(`+${receipt.telefono}`)].filter(Boolean).join(' · '), [receipt])
 
   const resolved = (updated) => {
     setReceipt(updated)
     onResolved(updated)
-    if (updated.recibos?.length === 1) setVoucherId(updated.recibos[0].id)
   }
 
   return (
@@ -517,19 +606,17 @@ export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, o
                   <p className="text-sm text-on-surface-variant">Contacto no registrado en la base de datos</p>
                 )}
               </div>
-              <ConversationButton phone={receipt.telefono} clubName={clubName} />
+              {vouchers.length === 1 && <SendVoucherButton voucher={vouchers[0]} clubName={clubName} />}
+              {vouchers.length === 0 && <ConversationButton phone={receipt.telefono} clubName={clubName} />}
             </div>
             {isPending(receipt) ? (
               <ReviewForm receipt={receipt} onResolved={resolved} />
             ) : (
-              <ResolvedSummary receipt={receipt} onShowVoucher={setVoucherId} />
+              <ResolvedSummary receipt={receipt} clubName={clubName} onClose={onClose} />
             )}
           </div>
         </div>
       </Modal>
-      {voucherId && (
-        <ComprobanteDetailModal comprobanteId={voucherId} opened onClose={() => setVoucherId(null)} readOnly zIndex={300} />
-      )}
     </>
   )
 }

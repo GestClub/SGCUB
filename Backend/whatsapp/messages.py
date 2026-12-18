@@ -37,7 +37,7 @@ def receipt_message(delivery):
     amount = plain_amount(receipt.monto_total)
     number = f"{receipt.numero:08d}"
     text = (
-        f"{notice_intro('notificarte')} que registramos el pago de *{member}* por un total de *${amount}* "
+        f"{notice_intro('notificarte')} que registramos el pago de *{member}* por un total de *${amount}*. "
         f"Te adjuntamos el recibo N°{number}.\nSaludos!"
     )
     return OutgoingMessage(
@@ -265,6 +265,31 @@ def announcement_message(delivery):
     )
 
 
+def rejection_reason(text):
+    return single_line(text).rstrip(" .")
+
+
+def rejection_message(delivery):
+    from django.utils import timezone
+
+    from .inbound import reader_name
+    from .models import ComprobanteTransferencia, EstadoComprobanteTransferencia
+
+    receipt_id = (delivery.datos_whatsapp or {}).get("comprobante_whatsapp_id")
+    receipt = ComprobanteTransferencia.objects.select_related("mensaje").filter(pk=receipt_id).first()
+    if receipt is None or receipt.estado != EstadoComprobanteTransferencia.RECHAZADO:
+        raise NoticeUnavailable("El comprobante ya no está rechazado")
+    reader = reader_name(receipt.mensaje) or "socio"
+    amount = plain_amount(receipt.monto) if receipt.monto is not None else "-"
+    sent_on = timezone.localtime(receipt.mensaje.creado_en).strftime("%d/%m/%Y")
+    reason = rejection_reason(receipt.motivo_rechazo)
+    text = (
+        f"Hola *{reader}*, no pudimos validar el comprobante de transferencia por *${amount}* enviado el *{sent_on}*.\n"
+        f"*Motivo:* {reason}.\n\nPor favor, comunicate con la secretaría del club."
+    )
+    return OutgoingMessage(usage=UsoPlantilla.COMPROBANTE_RECHAZADO, params=[reader, amount, sent_on, reason], text=text)
+
+
 USAGE_BUILDERS = {
     UsoPlantilla.RECORDATORIO_CUOTA: due_reminder_message,
     UsoPlantilla.CUOTAS_VENCIDAS: overdue_message,
@@ -273,6 +298,7 @@ USAGE_BUILDERS = {
     UsoPlantilla.DOCUMENTACION_POR_VENCER: expiring_documents_message,
     UsoPlantilla.DOCUMENTACION_VENCIDA: expired_documents_message,
     UsoPlantilla.COMUNICADO: announcement_message,
+    UsoPlantilla.COMPROBANTE_RECHAZADO: rejection_message,
 }
 
 PARAM_NAMES = {
@@ -283,6 +309,7 @@ PARAM_NAMES = {
     UsoPlantilla.DOCUMENTACION_POR_VENCER: ("socio", "detalle", "enlace"),
     UsoPlantilla.DOCUMENTACION_VENCIDA: ("socio", "detalle", "enlace"),
     UsoPlantilla.COMUNICADO: ("texto",),
+    UsoPlantilla.COMPROBANTE_RECHAZADO: ("nombre", "monto", "fecha", "motivo"),
 }
 
 

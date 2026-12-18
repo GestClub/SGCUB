@@ -36,6 +36,7 @@ class TipoNotificacion(models.TextChoices):
     COMPROBANTE_PAGO = "COMPROBANTE_PAGO", "Comprobante de pago"
     CUMPLEANOS = "CUMPLEANOS", "Cumpleaños"
     DOCUMENTACION = "DOCUMENTACION", "Vencimiento de documentación"
+    COMPROBANTE_RECHAZADO = "COMPROBANTE_RECHAZADO", "Comprobante rechazado"
 
 
 class TipoAviso(models.TextChoices):

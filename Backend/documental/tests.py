@@ -316,6 +316,22 @@ class PadronDocumentalTests(APITestCase):
         self.assertFalse(docente_data["menor"])
         self.assertEqual(docente_data["contactos"], [])
 
+    def test_el_familiar_que_recibe_las_notificaciones_va_primero(self):
+        menor = self.jugador("72000111")
+        menor.socio.persona.fecha_nacimiento = timezone.localdate() - timedelta(days=365 * 10)
+        menor.socio.persona.save()
+        madre = Persona.objects.create(nombre="Laura", apellido="Alfa", dni="72000112", telefono="2215552222")
+        tia = Persona.objects.create(nombre="Ana", apellido="Zeta", dni="72000113", telefono="2215551111")
+        VinculoFamiliar.objects.create(persona=madre, jugador=menor, relacion="Madre", responsable_legal=True)
+        VinculoFamiliar.objects.create(persona=tia, jugador=menor, relacion="Tía", remitente_notificaciones=True)
+
+        jugador = self.persona(self.padron(), f"jugador-{menor.pk}")
+
+        self.assertEqual(
+            [(contacto["nombre"], contacto["remitente_notificaciones"]) for contacto in jugador["contactos"]],
+            [("Ana", True), ("Laura", False)],
+        )
+
     def test_estado_documental_por_persona_toma_el_mas_grave(self):
         sin_documentos = self.jugador("72000001").socio.persona
         con_vencido = self.jugador("72000002").socio.persona

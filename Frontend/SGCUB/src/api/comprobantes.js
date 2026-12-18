@@ -20,6 +20,11 @@ export const descargarComprobantePdf = async (comprobanteId) => {
   savePdfResponse(response, `recibo-${comprobanteId}.pdf`)
 }
 
+export const obtenerComprobantePdfBlob = async (comprobanteId) => {
+  const response = await api.get(`${comprobantesEndpoint}${comprobanteId}/pdf/`, { responseType: 'blob' })
+  return new Blob([response.data], { type: 'application/pdf' })
+}
+
 export const obtenerComprobanteImagenBlob = async (comprobanteId) => {
   const response = await api.get(`${comprobantesEndpoint}${comprobanteId}/imagen/`, { responseType: 'blob' })
   return response.data

@@ -5,6 +5,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils.dateparse import parse_date
 from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
@@ -308,6 +309,28 @@ def discard_receipt_view(request, pk):
     return Response(ComprobanteTransferenciaSerializer(_receipts().get(pk=receipt.pk)).data)
 
 
+def _socio_ids(request):
+    return [int(value) for value in request.query_params.get("socios", "").split(",") if value]
+
+
+@extend_schema(tags=["WhatsApp"], summary="Valor de la cuota más antigua de cada socio a la fecha de la transferencia")
+@api_view(["GET"])
+def receipt_suggested_amount(request):
+    from .matching import suggested_amount
+
+    try:
+        socio_ids = _socio_ids(request)
+    except ValueError:
+        return Response({"detail": "Los socios deben ser números."}, status=400)
+    try:
+        paid_on = parse_date(request.query_params.get("fecha") or "")
+    except ValueError:
+        paid_on = None
+    if not socio_ids or paid_on is None:
+        return Response({"detail": "Indicá los socios y la fecha."}, status=400)
+    return Response(suggested_amount(socio_ids, paid_on))
+
+
 @extend_schema(tags=["WhatsApp"], summary="Cómo se imputaría un comprobante entre los socios elegidos")
 @api_view(["GET"])
 def receipt_allocation(request):
@@ -315,13 +338,17 @@ def receipt_allocation(request):
     from .receipt_readers.base import parse_amount
 
     try:
-        socio_ids = [int(value) for value in request.query_params.get("socios", "").split(",") if value]
+        socio_ids = _socio_ids(request)
     except ValueError:
         return Response({"detail": "Los socios deben ser números."}, status=400)
     amount = parse_amount(request.query_params.get("monto"))
     if not socio_ids or amount is None or amount <= 0:
         return Response({"detail": "Indicá los socios y el monto."}, status=400)
     try:
-        return Response(allocate_payment(socio_ids, amount))
+        paid_on = parse_date(request.query_params.get("fecha") or "")
+    except ValueError:
+        return Response({"detail": "La fecha no es válida."}, status=400)
+    try:
+        return Response(allocate_payment(socio_ids, amount, paid_on))
     except AllocationError as exc:
         return Response({"detail": str(exc)}, status=400)

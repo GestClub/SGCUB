@@ -6918,7 +6918,12 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(self.receipt.estado, EstadoComprobanteTransferencia.APROBADO)
 		self.assertEqual((self.receipt.numero_operacion, self.receipt.fecha_operacion), ("OP10", date(2026, 12, 10)))
 		self.assertEqual(self.agosto.estado_cuota, EstadoCuotaChoices.PAGA)
-		self.assertEqual([item["numero"] for item in response.data["recibos"]], [Comprobante.objects.get(pago=payment).numero])
+		voucher = Comprobante.objects.get(pago=payment)
+		self.assertEqual(
+			[(item["numero"], item["codigo"], item["pago_id"], item["socio_id"]) for item in response.data["recibos"]],
+			[(voucher.numero, f"X {voucher.numero:08d}", payment.pk, self.socio.pk)],
+		)
+		self.assertEqual(response.data["recibos"][0]["socio_detalle"]["socio_id"], self.socio.pk)
 		self.assertTrue(ItemPago.objects.filter(pago=payment, medio_de_pago="Transferencia").exists())
 		self.assertTrue(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_APROBADO, entidad_id=self.receipt.pk).exists())
 
@@ -6928,6 +6933,118 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(self.reject(monto="").status_code, 400)
 		self.assertEqual(self.reject(fecha_operacion="").status_code, 400)
 		self.assertEqual(self.approve(numero_operacion="").status_code, 200)
+
+	def test_operation_date_cannot_be_after_the_day_the_receipt_was_sent(self):
+		from whatsapp.models import MensajeWhatsApp
+
+		MensajeWhatsApp.objects.filter(pk=self.receipt.mensaje_id).update(creado_en=timezone.make_aware(datetime(2026, 12, 10, 9, 0)))
+
+		for response in (self.approve(fecha_operacion="2026-12-11"), self.reject(fecha_operacion="2026-12-11")):
+			self.assertEqual(response.status_code, 400)
+			self.assertEqual(response.data["detail"], "La fecha de operación no puede ser posterior al 10/12/2026, el día en que se envió el comprobante.")
+		response = self.approve(fecha_operacion="2026-12-10", numero_operacion="OP9")
+		self.assertEqual((response.status_code, response.data["fecha_envio"]), (200, "2026-12-10"))
+		self.assertEqual(self.receipt.pagos.get().observacion, "Transferencia del 10/12/2026 recibida por WhatsApp (operación OP9)")
+
+	def late_fee(self, cuota, number, amount):
+		from .models import ConceptoItemChoices
+		from .services import sync_cuota_charge
+
+		ItemCuota.objects.create(
+			cuota=cuota, concepto=ConceptoItemChoices.MORA, fecha_aplicacion=date(2026, 9, 21), monto=Decimal(amount), vencimiento=number,
+		)
+		cuota.recargos_aplicados = number
+		cuota.save(update_fields=["recargos_aplicados"])
+		sync_cuota_charge(cuota)
+
+	def mora_items(self, cuota):
+		from .models import ConceptoItemChoices
+
+		return list(ItemCuota.all_objects.filter(cuota=cuota, concepto=ConceptoItemChoices.MORA).values_list("vencimiento", flat=True))
+
+	def test_payment_made_before_the_due_date_settles_the_cuota_without_its_late_fees(self):
+		from .models import DetalleImputacion
+
+		self.late_fee(self.agosto, 1, "200.00")
+		self.late_fee(self.agosto, 2, "100.00")
+
+		data = self.client.get(
+			reverse("whatsapp-comprobantes-imputacion"), {"socios": str(self.socio.pk), "monto": "1000", "fecha": "2026-09-08"},
+		).data
+		self.assertEqual(
+			data["socios"][0]["cuotas"],
+			[{"cuota_id": self.agosto.pk, "periodo": "2026-08", "pendiente": "1000.00", "aplicado": "1000.00", "completa": True, "recargos_quitados": "300.00"}],
+		)
+		response = self.approve(monto="1000.00", fecha_operacion="2026-09-08")
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.agosto.refresh_from_db()
+		payment = self.receipt.pagos.get()
+		self.assertEqual((self.agosto.estado_cuota, self.agosto.recargos_aplicados), (EstadoCuotaChoices.PAGA, 0))
+		self.assertEqual(self.mora_items(self.agosto), [])
+		self.assertEqual(self.agosto.movimiento.monto, Decimal("1000.00"))
+		self.assertEqual(
+			list(DetalleImputacion.objects.filter(imputacion__movimiento_origen__pago=payment).values_list("concepto", flat=True)),
+			["CuotaSocial"],
+		)
+		self.assertEqual(
+			EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.RECARGO_NO_CORRESPONDE, entidad_id=self.agosto.pk).count(), 2,
+		)
+
+	def test_payment_between_due_dates_keeps_the_first_late_fee(self):
+		self.late_fee(self.agosto, 1, "200.00")
+		self.late_fee(self.agosto, 2, "100.00")
+
+		response = self.approve(monto="1200.00", fecha_operacion="2026-09-15")
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.agosto.refresh_from_db()
+		self.assertEqual((self.agosto.estado_cuota, self.agosto.recargos_aplicados), (EstadoCuotaChoices.PAGA, 1))
+		self.assertEqual(self.mora_items(self.agosto), [1])
+
+	def test_partial_payment_before_the_due_date_keeps_the_late_fees(self):
+		self.late_fee(self.agosto, 1, "200.00")
+
+		data = self.client.get(
+			reverse("whatsapp-comprobantes-imputacion"), {"socios": str(self.socio.pk), "monto": "500", "fecha": "2026-09-08"},
+		).data
+		self.assertEqual(
+			[(cuota["pendiente"], cuota["aplicado"], cuota["completa"], cuota["recargos_quitados"]) for cuota in data["socios"][0]["cuotas"]],
+			[("1200.00", "500.00", False, "0.00")],
+		)
+		self.assertEqual(self.approve(monto="500.00", fecha_operacion="2026-09-08").status_code, 200)
+		self.assertEqual(self.mora_items(self.agosto), [1])
+
+	def suggested(self, socios, fecha):
+		params = {"socios": ",".join(str(pk) for pk in socios), "fecha": fecha}
+		return self.client.get(reverse("whatsapp-comprobantes-monto-sugerido"), params)
+
+	def test_suggested_amount_depends_on_the_transfer_date(self):
+		self.late_fee(self.agosto, 1, "200.00")
+		self.late_fee(self.agosto, 2, "100.00")
+
+		amounts = [self.suggested([self.socio.pk], fecha).data["monto"] for fecha in ("2026-09-10", "2026-09-15", "2026-09-21")]
+
+		self.assertEqual(amounts, ["1000.00", "1200.00", "1300.00"])
+
+	def test_suggested_amount_adds_the_oldest_cuota_of_each_member(self):
+		other, _ = self.second_member("800.00", "800.00")
+
+		data = self.suggested([self.socio.pk, other.pk], "2026-09-01").data
+
+		self.assertEqual(data["monto"], "1800.00")
+		self.assertEqual([(cuota["periodo"], cuota["monto"]) for cuota in data["cuotas"]], [("2026-08", "1000.00"), ("2026-08", "800.00")])
+
+	def test_suggested_amount_needs_members_and_a_date(self):
+		self.assertEqual(self.suggested([self.socio.pk], "").status_code, 400)
+		self.assertEqual(self.suggested([], "2026-09-01").status_code, 400)
+
+	def test_allocation_rejects_an_invalid_date(self):
+		response = self.client.get(
+			reverse("whatsapp-comprobantes-imputacion"), {"socios": str(self.socio.pk), "monto": "500", "fecha": "2026-02-30"},
+		)
+
+		self.assertEqual(response.status_code, 400)
 
 	def test_one_and_a_half_cuotas_of_one_member(self):
 		data = self.allocation([self.socio.pk], "1500").data
@@ -7052,28 +7169,75 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.receipt.refresh_from_db()
 		self.assertEqual(self.receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
 
-	def test_rejection_requires_a_reason_and_notifies_when_configured(self):
-		from unittest.mock import MagicMock, patch
+	def enable_rejection_notice(self):
 		from configuracion.models import ConfiguracionGeneral
-		from whatsapp.approval import notify_receipt_rejection
-		from whatsapp.models import EstadoComprobanteTransferencia
 
-		self.assertEqual(self.reject(motivo=" ").status_code, 400)
 		config = ConfiguracionGeneral.load()
 		config.notificar_rechazo_comprobante = True
+		config.whatsapp_habilitado = True
 		config.save()
-		with patch("django_q.tasks.async_task") as async_task:
-			with self.captureOnCommitCallbacks(execute=True):
-				response = self.reject(motivo="El monto no coincide")
 
-		self.assertEqual(response.data["estado"], EstadoComprobanteTransferencia.RECHAZADO)
-		async_task.assert_called_once_with("whatsapp.tasks.notify_receipt_rejection", self.receipt.pk)
-		client = MagicMock()
-		client.send_text.return_value = "wamid.reject"
+	def rejection_delivery(self, motivo):
+		from comunicaciones.models import EnvioNotificacion
+
+		with self.captureOnCommitCallbacks(execute=True):
+			response = self.reject(motivo=motivo, socio_ids=[self.socio.pk])
+		self.assertEqual(response.status_code, 200, response.data)
+		return EnvioNotificacion.objects.get(notificacion__tipo="COMPROBANTE_RECHAZADO")
+
+	def test_rejection_requires_a_reason_and_is_queued_by_whatsapp(self):
+		from unittest.mock import MagicMock
+		from comunicaciones.models import EstadoNotificacion, PrioridadEnvio
+		from whatsapp.queue import dispatch_batch
+
+		self.assertEqual(self.reject(motivo=" ").status_code, 400)
+		self.enable_rejection_notice()
 		self.receipt.mensaje.creado_en = timezone.now()
 		self.receipt.mensaje.save()
-		notify_receipt_rejection(self.receipt.pk, client=client)
-		self.assertIn("*Motivo:* El monto no coincide", client.send_text.call_args.args[1])
+
+		delivery = self.rejection_delivery("El monto no coincide.")
+		self.assertEqual((delivery.canal, delivery.prioridad, delivery.socio_id), ("WHATSAPP", PrioridadEnvio.CRITICA, self.socio.pk))
+		client = MagicMock()
+		client.send_text.return_value = "wamid.reject"
+		dispatch_batch(client)
+
+		delivery.refresh_from_db()
+		self.assertEqual(delivery.estado, EstadoNotificacion.ENVIADA)
+		self.assertIn("*Motivo:* El monto no coincide.\n", client.send_text.call_args.args[1])
+		client.send_template.assert_not_called()
+
+	def test_rejection_outside_the_window_uses_the_template(self):
+		from datetime import timedelta
+		from unittest.mock import MagicMock
+		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, MensajeWhatsApp, PlantillaWhatsApp, UsoPlantilla
+		from whatsapp.queue import dispatch_batch
+
+		self.enable_rejection_notice()
+		MensajeWhatsApp.objects.filter(pk=self.receipt.mensaje_id).update(creado_en=timezone.now() - timedelta(days=2))
+		PlantillaWhatsApp.objects.create(
+			nombre="comprobante_rechazado", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.APPROVED,
+			uso=UsoPlantilla.COMPROBANTE_RECHAZADO, componentes=[],
+		)
+		self.rejection_delivery("Ilegible")
+		client = MagicMock()
+		client.send_template.return_value = "wamid.template"
+		dispatch_batch(client)
+
+		self.assertEqual(client.send_template.call_args.args[3][3], "Ilegible")
+		client.send_text.assert_not_called()
+
+	def test_rejection_is_not_notified_by_email_when_whatsapp_is_off(self):
+		from comunicaciones.models import EnvioNotificacion
+		from configuracion.models import ConfiguracionGeneral
+
+		self.enable_rejection_notice()
+		config = ConfiguracionGeneral.load()
+		config.whatsapp_habilitado = False
+		config.save()
+		with self.captureOnCommitCallbacks(execute=True):
+			self.assertEqual(self.reject(motivo="Ilegible").status_code, 200)
+
+		self.assertFalse(EnvioNotificacion.objects.filter(notificacion__tipo="COMPROBANTE_RECHAZADO").exists())
 
 	def test_resolved_receipts_keep_the_chosen_socio(self):
 		self.assertEqual(self.reject(socio_ids=[self.socio.pk]).status_code, 200)
@@ -7089,12 +7253,11 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(self.reject(socio_ids=[999999]).status_code, 400)
 
 	def test_rejection_without_notification_sends_nothing(self):
-		from unittest.mock import patch
+		from comunicaciones.models import EnvioNotificacion
 
-		with patch("django_q.tasks.async_task") as async_task:
-			with self.captureOnCommitCallbacks(execute=True):
-				self.reject()
-		async_task.assert_not_called()
+		with self.captureOnCommitCallbacks(execute=True):
+			self.reject()
+		self.assertFalse(EnvioNotificacion.objects.exists())
 
 	def test_a_file_can_be_marked_as_not_a_receipt_without_notifying(self):
 		from unittest.mock import patch
