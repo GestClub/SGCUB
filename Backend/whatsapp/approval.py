@@ -66,7 +66,18 @@ def ensure_not_approved_before(receipt, amount):
         )
 
 
+def ensure_operation_date(receipt, operation_date):
+    from .inbound import sent_on
+
+    sent = sent_on(receipt.mensaje)
+    if operation_date > sent:
+        raise ApprovalError(
+            f"La fecha de operación no puede ser posterior al {sent:%d/%m/%Y}, el día en que se envió el comprobante."
+        )
+
+
 def apply_operation_data(receipt, amount, operation_date, operation_number):
+    ensure_operation_date(receipt, operation_date)
     receipt.monto = amount
     receipt.fecha_operacion = operation_date
     receipt.numero_operacion = (operation_number or "").strip()
@@ -109,7 +120,7 @@ def approve_receipt(
     if not payment_method:
         raise ApprovalError("No hay un medio de pago de transferencia habilitado.")
     operation = f" (operación {receipt.numero_operacion})" if receipt.numero_operacion else ""
-    note = (note or f"Transferencia recibida por WhatsApp{operation}")[:200]
+    note = (note or f"Transferencia del {operation_date:%d/%m/%Y} recibida por WhatsApp{operation}")[:200]
     by_chat = receipt_goes_by_chat(receipt)
     vouchers = []
     for part in payment_parts(socio_ids, amount):

@@ -6929,6 +6929,17 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(self.reject(fecha_operacion="").status_code, 400)
 		self.assertEqual(self.approve(numero_operacion="").status_code, 200)
 
+	def test_operation_date_cannot_be_after_the_day_the_receipt_was_sent(self):
+		from whatsapp.models import MensajeWhatsApp
+
+		MensajeWhatsApp.objects.filter(pk=self.receipt.mensaje_id).update(creado_en=timezone.make_aware(datetime(2026, 12, 10, 9, 0)))
+
+		for response in (self.approve(fecha_operacion="2026-12-11"), self.reject(fecha_operacion="2026-12-11")):
+			self.assertEqual(response.status_code, 400)
+			self.assertEqual(response.data["detail"], "La fecha de operación no puede ser posterior al 10/12/2026, el día en que se envió el comprobante.")
+		self.assertEqual(self.approve(fecha_operacion="2026-12-10", numero_operacion="OP9").status_code, 200)
+		self.assertEqual(self.receipt.pagos.get().observacion, "Transferencia del 10/12/2026 recibida por WhatsApp (operación OP9)")
+
 	def test_one_and_a_half_cuotas_of_one_member(self):
 		data = self.allocation([self.socio.pk], "1500").data
 
