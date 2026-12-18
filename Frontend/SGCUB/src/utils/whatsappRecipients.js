@@ -2,8 +2,10 @@ export const hasWhatsAppPhone = (phone) => String(phone ?? '').replace(/\D/g, ''
 
 const contactDetail = (contact) => [contact.relacion, contact.responsable_legal && 'Responsable legal'].filter(Boolean).join(' · ')
 
+const MINOR_WITHOUT_PHONES = 'Ni el menor ni sus familiares tienen un teléfono cargado'
+
 export function whatsAppRecipients({ name, phone, minor = false, contacts = [] }) {
-  if (minor && contacts.length > 0) {
+  if (minor && contacts.some((contact) => hasWhatsAppPhone(contact.telefono))) {
     return contacts.map((contact) => ({
       key: `${contact.nombre}-${contact.apellido}-${contact.relacion}`,
       name: `${contact.nombre} ${contact.apellido}`.trim(),
@@ -13,7 +15,7 @@ export function whatsAppRecipients({ name, phone, minor = false, contacts = [] }
       contact,
     }))
   }
-  return [{ key: 'self', name, detail: '', phone, contact: null }]
+  return [{ key: 'self', name, detail: '', phone, contact: null, noPhone: minor ? MINOR_WITHOUT_PHONES : '' }]
 }
 
 export function socioRecipients(socio) {
@@ -25,6 +27,7 @@ export function socioRecipients(socio) {
   })
 }
 
-export const noPhoneReason = (recipient) => (
-  recipient?.contact ? `${recipient.name} no tiene un teléfono cargado` : 'No tiene un teléfono cargado'
-)
+export const noPhoneReason = (recipient) => {
+  if (recipient?.noPhone) return recipient.noPhone
+  return recipient?.contact ? `${recipient.name} no tiene un teléfono cargado` : 'No tiene un teléfono cargado'
+}
