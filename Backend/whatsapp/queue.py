@@ -155,6 +155,39 @@ def enqueue_chat_receipt(voucher, phone, persona=None):
     return notificacion
 
 
+def enqueue_rejection_notice(receipt):
+    from comunicaciones.models import TipoNotificacion
+
+    from .inbound import reader_name
+
+    persona = receipt.mensaje.persona
+    socios = list(receipt.socios.all()[:2])
+    notificacion = Notificacion.objects.create(
+        titulo=f"Comprobante de WhatsApp #{receipt.pk} rechazado",
+        contenido="Aviso de rechazo del comprobante recibido por WhatsApp.",
+        estado=EstadoNotificacion.PROGRAMADA,
+        origen=OrigenNotificacion.AUTOMATICA,
+        tipo=TipoNotificacion.COMPROBANTE_RECHAZADO,
+    )
+    EnvioNotificacion.objects.create(
+        notificacion=notificacion,
+        socio=socios[0] if len(socios) == 1 else None,
+        canal=CanalNotificacion.WHATSAPP,
+        estado=EstadoNotificacion.PROGRAMADA,
+        prioridad=PrioridadEnvio.CRITICA,
+        datos_whatsapp={
+            "telefono": receipt.telefono,
+            "persona_id": getattr(persona, "pk", None),
+            "destinatario": reader_name(receipt.mensaje) or receipt.telefono,
+            "uso": UsoPlantilla.COMPROBANTE_RECHAZADO,
+            "comprobante_whatsapp_id": receipt.pk,
+        },
+    )
+    refresh_notification_state(notificacion.pk)
+    request_dispatch()
+    return notificacion
+
+
 def is_chat_receipt(delivery):
     return bool((delivery.datos_whatsapp or {}).get(CHAT_RECEIPT_KEY))
 

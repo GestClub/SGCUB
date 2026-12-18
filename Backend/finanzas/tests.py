@@ -7169,28 +7169,75 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.receipt.refresh_from_db()
 		self.assertEqual(self.receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
 
-	def test_rejection_requires_a_reason_and_notifies_when_configured(self):
-		from unittest.mock import MagicMock, patch
+	def enable_rejection_notice(self):
 		from configuracion.models import ConfiguracionGeneral
-		from whatsapp.approval import notify_receipt_rejection
-		from whatsapp.models import EstadoComprobanteTransferencia
 
-		self.assertEqual(self.reject(motivo=" ").status_code, 400)
 		config = ConfiguracionGeneral.load()
 		config.notificar_rechazo_comprobante = True
+		config.whatsapp_habilitado = True
 		config.save()
-		with patch("django_q.tasks.async_task") as async_task:
-			with self.captureOnCommitCallbacks(execute=True):
-				response = self.reject(motivo="El monto no coincide")
 
-		self.assertEqual(response.data["estado"], EstadoComprobanteTransferencia.RECHAZADO)
-		async_task.assert_called_once_with("whatsapp.tasks.notify_receipt_rejection", self.receipt.pk)
-		client = MagicMock()
-		client.send_text.return_value = "wamid.reject"
+	def rejection_delivery(self, motivo):
+		from comunicaciones.models import EnvioNotificacion
+
+		with self.captureOnCommitCallbacks(execute=True):
+			response = self.reject(motivo=motivo, socio_ids=[self.socio.pk])
+		self.assertEqual(response.status_code, 200, response.data)
+		return EnvioNotificacion.objects.get(notificacion__tipo="COMPROBANTE_RECHAZADO")
+
+	def test_rejection_requires_a_reason_and_is_queued_by_whatsapp(self):
+		from unittest.mock import MagicMock
+		from comunicaciones.models import EstadoNotificacion, PrioridadEnvio
+		from whatsapp.queue import dispatch_batch
+
+		self.assertEqual(self.reject(motivo=" ").status_code, 400)
+		self.enable_rejection_notice()
 		self.receipt.mensaje.creado_en = timezone.now()
 		self.receipt.mensaje.save()
-		notify_receipt_rejection(self.receipt.pk, client=client)
-		self.assertIn("*Motivo:* El monto no coincide", client.send_text.call_args.args[1])
+
+		delivery = self.rejection_delivery("El monto no coincide.")
+		self.assertEqual((delivery.canal, delivery.prioridad, delivery.socio_id), ("WHATSAPP", PrioridadEnvio.CRITICA, self.socio.pk))
+		client = MagicMock()
+		client.send_text.return_value = "wamid.reject"
+		dispatch_batch(client)
+
+		delivery.refresh_from_db()
+		self.assertEqual(delivery.estado, EstadoNotificacion.ENVIADA)
+		self.assertIn("*Motivo:* El monto no coincide.\n", client.send_text.call_args.args[1])
+		client.send_template.assert_not_called()
+
+	def test_rejection_outside_the_window_uses_the_template(self):
+		from datetime import timedelta
+		from unittest.mock import MagicMock
+		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, MensajeWhatsApp, PlantillaWhatsApp, UsoPlantilla
+		from whatsapp.queue import dispatch_batch
+
+		self.enable_rejection_notice()
+		MensajeWhatsApp.objects.filter(pk=self.receipt.mensaje_id).update(creado_en=timezone.now() - timedelta(days=2))
+		PlantillaWhatsApp.objects.create(
+			nombre="comprobante_rechazado", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.APPROVED,
+			uso=UsoPlantilla.COMPROBANTE_RECHAZADO, componentes=[],
+		)
+		self.rejection_delivery("Ilegible")
+		client = MagicMock()
+		client.send_template.return_value = "wamid.template"
+		dispatch_batch(client)
+
+		self.assertEqual(client.send_template.call_args.args[3][3], "Ilegible")
+		client.send_text.assert_not_called()
+
+	def test_rejection_is_not_notified_by_email_when_whatsapp_is_off(self):
+		from comunicaciones.models import EnvioNotificacion
+		from configuracion.models import ConfiguracionGeneral
+
+		self.enable_rejection_notice()
+		config = ConfiguracionGeneral.load()
+		config.whatsapp_habilitado = False
+		config.save()
+		with self.captureOnCommitCallbacks(execute=True):
+			self.assertEqual(self.reject(motivo="Ilegible").status_code, 200)
+
+		self.assertFalse(EnvioNotificacion.objects.filter(notificacion__tipo="COMPROBANTE_RECHAZADO").exists())
 
 	def test_resolved_receipts_keep_the_chosen_socio(self):
 		self.assertEqual(self.reject(socio_ids=[self.socio.pk]).status_code, 200)
@@ -7206,12 +7253,11 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(self.reject(socio_ids=[999999]).status_code, 400)
 
 	def test_rejection_without_notification_sends_nothing(self):
-		from unittest.mock import patch
+		from comunicaciones.models import EnvioNotificacion
 
-		with patch("django_q.tasks.async_task") as async_task:
-			with self.captureOnCommitCallbacks(execute=True):
-				self.reject()
-		async_task.assert_not_called()
+		with self.captureOnCommitCallbacks(execute=True):
+			self.reject()
+		self.assertFalse(EnvioNotificacion.objects.exists())
 
 	def test_a_file_can_be_marked_as_not_a_receipt_without_notifying(self):
 		from unittest.mock import patch

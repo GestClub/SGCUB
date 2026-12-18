@@ -59,13 +59,6 @@ def process_inbound_groups():
     return process()
 
 
-def notify_receipt_rejection(comprobante_id):
-    from .approval import notify_receipt_rejection as notify
-
-    result = notify(comprobante_id)
-    return getattr(result, "pk", None)
-
-
 def retry_unread_receipts():
     from .inbound import retry_unread_receipts as retry
 
