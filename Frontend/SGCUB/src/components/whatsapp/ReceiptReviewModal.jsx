@@ -87,7 +87,6 @@ function OperationFields({ amount, onAmountChange, date, maxDate, onDateChange, 
           className={claseInput(Boolean(dateError))}
           disabled={disabled}
         />
-        <p className="text-sm text-on-surface-variant">Si se pagó antes del vencimiento, la cuota se salda sin recargos.</p>
       </Campo>
       <Campo id="comprobante-numero" label="N° de operación" opcional>
         <input
