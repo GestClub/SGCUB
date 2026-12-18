@@ -38,6 +38,29 @@ class TipoNotificacion(models.TextChoices):
     DOCUMENTACION = "DOCUMENTACION", "Vencimiento de documentación"
 
 
+class TipoAviso(models.TextChoices):
+    RECORDATORIO_CUOTA = "RECORDATORIO_CUOTA", "Recordatorio de vencimiento de cuota"
+    CUOTAS_VENCIDAS = "CUOTAS_VENCIDAS", "Cuotas vencidas"
+    DEUDA = "DEUDA", "Deuda"
+    DOCUMENTACION_PENDIENTE = "DOCUMENTACION_PENDIENTE", "Documentación pendiente"
+    DOCUMENTACION_POR_VENCER = "DOCUMENTACION_POR_VENCER", "Documentación por vencer"
+    DOCUMENTACION_VENCIDA = "DOCUMENTACION_VENCIDA", "Documentación vencida"
+    COMUNICADO = "COMUNICADO", "Comunicado general"
+
+
+class PlantillaEmail(models.Model):
+    uso = models.CharField(max_length=30, choices=TipoAviso.choices, unique=True)
+    asunto = models.CharField(max_length=150)
+    cuerpo = models.TextField()
+    actualizada_en = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["pk"]
+
+    def __str__(self):
+        return self.get_uso_display()
+
+
 class Notificacion(models.Model):
     titulo = models.CharField(max_length=150)
     asunto = models.CharField(max_length=150, blank=True, null=True)
@@ -72,6 +95,8 @@ class EnvioNotificacion(models.Model):
         blank=True,
     )
     destinatario = models.EmailField(blank=True)
+    asunto = models.CharField(max_length=150, blank=True)
+    contenido = models.TextField(blank=True)
     notificacion = models.ForeignKey(Notificacion, related_name='envios', on_delete=models.CASCADE)
     canal = models.CharField(
         max_length=20,
@@ -103,6 +128,7 @@ class EnvioNotificacion(models.Model):
         null=True,
         blank=True,
     )
+    datos_whatsapp = models.JSONField(default=dict, blank=True)
     #fecha_lectura = models.DateTimeField(blank=True, null=True) NO SE SABE SI SE USARA
     #fecha_recibido = models.DateTimeField(blank=True, null=True)
 

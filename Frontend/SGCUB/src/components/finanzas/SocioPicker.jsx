@@ -45,9 +45,10 @@ function SocioPicker({
   includeInactive = false,
   description = 'Buscá por nombre, apellido, DNI o número de socio.',
   placeholder = 'Nombre, DNI o N° de socio',
+  initialQuery = '',
 }) {
   const { socios, isLoading, error } = useSocio()
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [isOpen, setIsOpen] = useState(true)
   const containerRef = useRef(null)
 

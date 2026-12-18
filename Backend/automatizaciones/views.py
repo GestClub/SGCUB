@@ -29,6 +29,9 @@ from padron.services import (
     start_recategorization,
     update_categories_year,
 )
+from whatsapp.inbound import INBOUND_GROUPS_TASK
+
+HIDDEN_TASKS = (DISPATCH_TASK, INBOUND_GROUPS_TASK)
 
 MANUAL_TASKS = {
     RECATEGORIZATION_TASK: (RECATEGORIZATION_TASK_NAME, RecategorizacionEjecucion),
@@ -68,7 +71,7 @@ CHANGE_KEYS_BY_FUNC = {
 @extend_schema(tags=["Automatizaciones"])
 @api_view(["GET"])
 def automatizacion_list(request):
-    schedules = Schedule.objects.exclude(func=DISPATCH_TASK).order_by("pk")
+    schedules = Schedule.objects.exclude(func__in=HIDDEN_TASKS).order_by("pk")
     return Response([_serialize_schedule(schedule) for schedule in schedules])
 
 
@@ -99,7 +102,7 @@ def automatizacion_detail(request, pk):
     if errors:
         return Response(errors, status=status.HTTP_400_BAD_REQUEST)
 
-    schedule = get_object_or_404(Schedule.objects.exclude(func=DISPATCH_TASK), pk=pk)
+    schedule = get_object_or_404(Schedule.objects.exclude(func__in=HIDDEN_TASKS), pk=pk)
     if "is_active" in data:
         schedule.repeats = -1 if data["is_active"] else 0
     if "schedule_type" in data:
@@ -137,7 +140,7 @@ def _recategorization_changes(execution):
 @extend_schema(tags=["Automatizaciones"])
 @api_view(["GET"])
 def automatizacion_execution_list(request):
-    schedules = list(Schedule.objects.exclude(func=DISPATCH_TASK).order_by("pk").values("name", "func"))
+    schedules = list(Schedule.objects.exclude(func__in=HIDDEN_TASKS).order_by("pk").values("name", "func"))
     schedule_names = {func: name for func, (name, _) in MANUAL_TASKS.items()}
     for schedule in schedules:
         schedule_names.setdefault(schedule["func"], schedule["name"] or schedule["func"])

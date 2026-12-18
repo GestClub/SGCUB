@@ -5741,7 +5741,7 @@ class AvisosAutomaticosCuotasTest(PagoTestBase):
 		self.config.dias_recordatorio_vencimiento = 3
 		self.config.notificar_cuota_vencida = True
 		self.config.notificar_modificacion_cuota = True
-		self.config.notificar_comprobante_pago = True
+		self.config.canal_recibo_pago_manual = "MAIL"
 		self.config.save()
 
 	def test_enviar_comprobante_pago_email_adjunta_pdf(self):
@@ -6272,3 +6272,878 @@ class ClubLogoPdfTests(TestCase):
 
 		self.assertTrue(club_logo_path().endswith("escudo-sin-fondo.png"))
 		self.assertIsNotNone(get_club_logo_flowable())
+
+
+@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="token", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="WABA")
+class WhatsAppPaymentReceiptTest(PagoTestBase):
+	def test_receipt_is_sent_by_whatsapp_with_the_pdf(self):
+		from unittest.mock import MagicMock
+		from comunicaciones.models import EstadoNotificacion, PrioridadEnvio
+		from configuracion.models import ConfiguracionGeneral
+		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, PlantillaWhatsApp, UsoPlantilla
+		from whatsapp.queue import dispatch_batch
+		from whatsapp.tasks import send_payment_receipt
+
+		self.socio.persona.telefono = "2215551234"
+		self.socio.persona.save()
+		config = ConfiguracionGeneral.load()
+		config.whatsapp_habilitado = True
+		config.save()
+		PlantillaWhatsApp.objects.create(
+			nombre="recibo_de_pago", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.APPROVED,
+			uso=UsoPlantilla.RECIBO_PAGO, componentes=[{"type": "HEADER", "format": "DOCUMENT"}],
+		)
+		pago, comprobante = register_payment(
+			self.socio.pk, [self.agosto.pk], [{"medio_de_pago": "Efectivo", "monto": "1000.00"}], Decimal("1000.00"), "Abono",
+		)
+		client = MagicMock()
+		client.upload_media.return_value = "MEDIA"
+		client.send_template.return_value = "wamid.R"
+
+		notification = send_payment_receipt(comprobante.pk)
+		dispatch_batch(client)
+
+		delivery = notification.envios.get()
+		self.assertEqual((delivery.prioridad, delivery.estado), (PrioridadEnvio.CRITICA, EstadoNotificacion.ENVIADA))
+		file_bytes, mime_type, filename = client.upload_media.call_args.args
+		self.assertTrue(file_bytes.startswith(b"%PDF"))
+		self.assertEqual(mime_type, "application/pdf")
+		params = client.send_template.call_args.args[3]
+		self.assertEqual(params, ["Juan Paz", "1.000,00", f"{comprobante.numero:08d}"])
+
+
+@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="token", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="WABA")
+class WhatsAppDueReminderTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from configuracion.models import ConfiguracionGeneral
+		self.socio.persona.email = "juan.paz@example.com"
+		self.socio.persona.telefono = "2215551234"
+		self.socio.persona.save()
+		self.config = ConfiguracionGeneral.load()
+		self.config.notificar_recordatorio_vencimiento = True
+		self.config.dias_recordatorio_vencimiento = 3
+		self.config.whatsapp_habilitado = True
+		self.config.save()
+		self.today = timezone.localdate()
+		self.agosto.fecha_venc1 = self.today + timedelta(days=3)
+		self.agosto.save(update_fields=["fecha_venc1"])
+
+	def deliveries(self):
+		from comunicaciones.models import EnvioNotificacion
+		return EnvioNotificacion.objects.filter(socio=self.socio, cuota=self.agosto)
+
+	def test_whatsapp_channel_queues_only_whatsapp_with_due_date(self):
+		from comunicaciones.models import CanalNotificacion
+		from finanzas.tasks import send_scheduled_due_reminders
+
+		self.config.canal_recordatorio_vencimiento = "WHATSAPP"
+		self.config.save()
+		send_scheduled_due_reminders(today=self.today)
+
+		delivery = self.deliveries().get()
+		self.assertEqual(delivery.canal, CanalNotificacion.WHATSAPP)
+		self.assertEqual(delivery.datos_whatsapp["vencimiento"], self.agosto.fecha_venc1.strftime("%d/%m/%Y"))
+
+	def test_both_channels_queue_email_and_whatsapp(self):
+		from comunicaciones.models import CanalNotificacion
+		from finanzas.tasks import send_scheduled_due_reminders
+
+		self.config.canal_recordatorio_vencimiento = "AMBOS"
+		self.config.save()
+		send_scheduled_due_reminders(today=self.today)
+
+		self.assertEqual(set(self.deliveries().values_list("canal", flat=True)), {CanalNotificacion.MAIL, CanalNotificacion.WHATSAPP})
+
+	def test_whatsapp_falls_back_to_email_when_disabled(self):
+		from comunicaciones.models import CanalNotificacion
+		from finanzas.tasks import send_scheduled_due_reminders
+
+		self.config.canal_recordatorio_vencimiento = "WHATSAPP"
+		self.config.whatsapp_habilitado = False
+		self.config.save()
+		send_scheduled_due_reminders(today=self.today)
+
+		self.assertEqual(list(self.deliveries().values_list("canal", flat=True)), [CanalNotificacion.MAIL])
+
+	def test_reminder_template_receives_due_date(self):
+		from unittest.mock import MagicMock
+		from finanzas.tasks import send_scheduled_due_reminders
+		from finanzas.receipts import render_period_label
+		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, PlantillaWhatsApp, UsoPlantilla
+		from whatsapp.queue import dispatch_batch
+
+		self.config.canal_recordatorio_vencimiento = "WHATSAPP"
+		self.config.save()
+		PlantillaWhatsApp.objects.create(
+			nombre="recordatorio_cuota", idioma="es_AR", categoria=CategoriaPlantilla.UTILITY,
+			estado=EstadoPlantilla.APPROVED, uso=UsoPlantilla.RECORDATORIO_CUOTA,
+		)
+		send_scheduled_due_reminders(today=self.today)
+		client = MagicMock()
+		client.send_template.return_value = "wamid.D"
+		dispatch_batch(client)
+
+		params = client.send_template.call_args.args[3]
+		self.assertEqual(params, ["Juan Paz", render_period_label(str(self.agosto.periodo)), self.agosto.fecha_venc1.strftime("%d/%m/%Y")])
+
+	def test_second_run_does_not_duplicate_reminders(self):
+		from finanzas.tasks import send_scheduled_due_reminders
+
+		self.config.canal_recordatorio_vencimiento = "AMBOS"
+		self.config.save()
+		send_scheduled_due_reminders(today=self.today)
+		send_scheduled_due_reminders(today=self.today)
+
+		self.assertEqual(self.deliveries().count(), 2)
+
+
+@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="token", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="WABA")
+class WhatsAppNoticeTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from configuracion.models import ConfiguracionGeneral
+		self.socio.persona.telefono = "2215551234"
+		self.socio.persona.save()
+		config = ConfiguracionGeneral.load()
+		config.whatsapp_habilitado = True
+		config.club_telefono = "221 555-0000"
+		config.save()
+		self.agosto.estado_cuota = EstadoCuotaChoices.VENCIDA_1
+		self.agosto.save(update_fields=["estado_cuota"])
+
+	def approve(self, usage, name):
+		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, PlantillaWhatsApp
+		return PlantillaWhatsApp.objects.create(
+			nombre=name, idioma="es_AR", categoria=CategoriaPlantilla.UTILITY, estado=EstadoPlantilla.APPROVED, uso=usage,
+		)
+
+	def preview(self, **data):
+		return self.client.post(reverse("whatsapp-avisos-preparar"), data, format="json")
+
+	def test_overdue_notice_lists_recipients_with_their_variables(self):
+		response = self.preview(uso="CUOTAS_VENCIDAS", socios=[self.socio.pk])
+
+		self.assertEqual(response.status_code, 200, response.data)
+		recipient = response.data["destinatarios"][0]
+		self.assertEqual(recipient["parametros"], ["Juan Paz", "1", "1.000,00", "wa.me/5492215550000"])
+		self.assertTrue(response.data["habilitado"])
+		self.assertIsNone(response.data["plantilla"])
+
+	def test_members_without_phone_or_debt_are_excluded_with_reason(self):
+		from whatsapp.contacts import NO_PHONE
+		other = Socio.objects.create(persona=Persona.objects.create(nombre="Eva", apellido="Sol", dni="56789013", telefono=""))
+
+		response = self.preview(uso="DEUDA", socios=[self.socio.pk, other.pk])
+		reasons = {item["socio"]: item["motivo"] for item in response.data["excluidos"]}
+		self.assertEqual(reasons, {other.pk: NO_PHONE})
+
+		self.agosto.estado_cuota = EstadoCuotaChoices.EN_FECHA
+		self.agosto.save(update_fields=["estado_cuota"])
+		response = self.preview(uso="DEUDA", socios=[self.socio.pk])
+		self.assertEqual(response.data["excluidos"][0]["motivo"], "No registra deuda vencida")
+
+	def test_notice_is_excluded_when_the_club_phone_is_missing(self):
+		from configuracion.models import ConfiguracionGeneral
+		from whatsapp.messages import MISSING_CLUB_PHONE
+		config = ConfiguracionGeneral.load()
+		config.club_telefono = ""
+		config.save()
+
+		response = self.preview(uso="DEUDA", socios=[self.socio.pk])
+
+		self.assertEqual(response.data["excluidos"][0]["motivo"], MISSING_CLUB_PHONE)
+
+	def test_due_reminder_uses_the_first_due_date_and_skips_overdue_cuotas(self):
+		today = timezone.localdate()
+		self.septiembre.fecha_venc1 = today + timedelta(days=5)
+		self.septiembre.fecha_venc2 = today + timedelta(days=10)
+		self.septiembre.save(update_fields=["fecha_venc1", "fecha_venc2"])
+
+		response = self.preview(uso="RECORDATORIO_CUOTA", cuotas=[self.septiembre.pk, self.agosto.pk])
+
+		self.assertEqual(response.data["destinatarios"][0]["parametros"][2], self.septiembre.fecha_venc1.strftime("%d/%m/%Y"))
+		self.assertEqual(response.data["excluidos"][0]["motivo"], "La cuota ya venció")
+
+	def test_invalid_requests_are_rejected(self):
+		self.assertEqual(self.preview(uso="RECIBO_PAGO", socios=[self.socio.pk]).status_code, 400)
+		self.assertEqual(self.preview(uso="RECORDATORIO_CUOTA", socios=[self.socio.pk]).status_code, 400)
+		self.assertEqual(self.preview(uso="DEUDA", socios=["x"]).status_code, 400)
+
+	def test_send_requires_an_approved_template(self):
+		response = self.client.post(reverse("whatsapp-avisos"), {"uso": "DEUDA", "socios": [self.socio.pk]}, format="json")
+
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("plantilla aprobada", response.data["detail"])
+
+	def test_send_queues_and_dispatches_the_template(self):
+		from unittest.mock import MagicMock
+		from comunicaciones.models import EnvioNotificacion, EstadoNotificacion, OrigenNotificacion
+		from whatsapp.queue import dispatch_batch
+
+		self.approve("DEUDA", "aviso_deuda")
+		response = self.client.post(reverse("whatsapp-avisos"), {"uso": "DEUDA", "socios": [self.socio.pk]}, format="json")
+
+		self.assertEqual(response.status_code, 201, response.data)
+		delivery = EnvioNotificacion.objects.get(notificacion_id=response.data["id"])
+		self.assertEqual((delivery.datos_whatsapp["uso"], delivery.notificacion.origen), ("DEUDA", OrigenNotificacion.MANUAL))
+		client = MagicMock()
+		client.send_template.return_value = "wamid.N"
+		dispatch_batch(client)
+
+		delivery.refresh_from_db()
+		self.assertEqual(delivery.estado, EstadoNotificacion.ENVIADA)
+		self.assertEqual(client.send_template.call_args.args[3], ["Juan Paz", "1.000,00", "wa.me/5492215550000"])
+
+	def test_notice_is_cancelled_when_the_debt_was_paid_before_sending(self):
+		from unittest.mock import MagicMock
+		from comunicaciones.models import EnvioNotificacion, EstadoNotificacion
+		from whatsapp.queue import dispatch_batch
+
+		self.approve("CUOTAS_VENCIDAS", "aviso_cuotas_vencidas")
+		response = self.client.post(reverse("whatsapp-avisos"), {"uso": "CUOTAS_VENCIDAS", "socios": [self.socio.pk]}, format="json")
+		self.agosto.estado_cuota = EstadoCuotaChoices.PAGA
+		self.agosto.save(update_fields=["estado_cuota"])
+		client = MagicMock()
+		dispatch_batch(client)
+
+		delivery = EnvioNotificacion.objects.get(notificacion_id=response.data["id"])
+		self.assertEqual((delivery.estado, delivery.detalle_fallo), (EstadoNotificacion.CANCELADA, "No tiene cuotas vencidas"))
+		client.send_template.assert_not_called()
+
+	def test_send_is_rejected_when_notices_are_hidden(self):
+		from configuracion.models import ConfiguracionGeneral
+		config = ConfiguracionGeneral.load()
+		config.mostrar_whatsapp_en_notificar = False
+		config.save()
+		self.approve("DEUDA", "aviso_deuda")
+
+		response = self.client.post(reverse("whatsapp-avisos"), {"uso": "DEUDA", "socios": [self.socio.pk]}, format="json")
+
+		self.assertEqual(response.status_code, 400)
+
+	def test_availability_follows_the_configuration(self):
+		from configuracion.models import ConfiguracionGeneral
+		self.assertTrue(self.client.get(reverse("whatsapp-avisos-disponible")).data["habilitado"])
+		config = ConfiguracionGeneral.load()
+		config.mostrar_whatsapp_en_notificar = False
+		config.save()
+		self.assertFalse(self.client.get(reverse("whatsapp-avisos-disponible")).data["habilitado"])
+
+	def test_history_lists_whatsapp_deliveries_with_the_meta_status(self):
+		from unittest.mock import MagicMock
+		from whatsapp.models import EstadoMensaje, MensajeWhatsApp
+		from whatsapp.queue import dispatch_batch
+
+		self.approve("DEUDA", "aviso_deuda")
+		self.client.post(reverse("whatsapp-avisos"), {"uso": "DEUDA", "socios": [self.socio.pk]}, format="json")
+		client = MagicMock()
+		client.send_template.return_value = "wamid.H"
+		dispatch_batch(client)
+		MensajeWhatsApp.objects.filter(wamid="wamid.H").update(estado=EstadoMensaje.LEIDO, tipo_tarifa="regular")
+
+		row = self.client.get(reverse("whatsapp-envios")).data[0]
+
+		self.assertEqual(
+			(row["socio_nombre"], row["estado"], row["estado_mensaje"], row["plantilla"], row["tipo_tarifa"], row["telefono"]),
+			("Juan Paz", "ENVIADA", "LEIDO", "aviso_deuda", "regular", "5492215551234"),
+		)
+
+
+class UnifiedNoticeTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from configuracion.models import ConfiguracionGeneral
+		self.socio.persona.email = "juan@test.com"
+		self.socio.persona.telefono = "2215551234"
+		self.socio.persona.save()
+		config = ConfiguracionGeneral.load()
+		config.club_telefono = "221 555-0000"
+		config.save()
+		self.agosto.estado_cuota = EstadoCuotaChoices.VENCIDA_1
+		self.agosto.save(update_fields=["estado_cuota"])
+
+	def preview(self, **data):
+		return self.client.post(reverse("comunicaciones-avisos-vista-previa"), data, format="json")
+
+	def send(self, **data):
+		return self.client.post(reverse("comunicaciones-avisos"), data, format="json")
+
+	def expiring_document(self, days):
+		from documental.models import Documento, TipoDocumento
+		Documento.objects.create(
+			persona=self.socio.persona, tipo_documento=TipoDocumento.objects.get(nombre="DNI"),
+			fecha_vencimiento=timezone.now() + timedelta(days=days, hours=1),
+		)
+
+	def test_email_debt_notice_is_personalized_with_the_email_template(self):
+		response = self.preview(canal="MAIL", uso="DEUDA", socios=[self.socio.pk])
+
+		self.assertEqual(response.status_code, 200, response.data)
+		example = response.data["ejemplo"]
+		self.assertEqual(example["asunto"], "Saldo pendiente de Juan Paz")
+		self.assertTrue(example["texto"].startswith("Hola Juan!"))
+		self.assertIn("registra un saldo pendiente de $1.000,00", example["texto"])
+		self.assertIn("wa.me/5492215550000", example["texto"])
+		self.assertEqual(response.data["no_disponible"], "")
+
+	def test_members_without_email_are_excluded_with_the_reason(self):
+		other = Socio.objects.create(persona=Persona.objects.create(nombre="Eva", apellido="Sol", dni="56789013"))
+
+		response = self.preview(canal="MAIL", uso="DEUDA", socios=[self.socio.pk, other.pk])
+
+		self.assertEqual([item["socio"] for item in response.data["destinatarios"]], [self.socio.pk])
+		self.assertEqual(response.data["excluidos"][0]["motivo"], "El socio no tiene una dirección de correo electrónico válida")
+
+	def test_edited_email_template_is_used(self):
+		from comunicaciones.notices import email_template
+		template = email_template("CUOTAS_VENCIDAS")
+		template.asunto = "Aviso para {nombre}"
+		template.cuerpo = "{socio} debe {cantidad} cuota(s) por ${monto}"
+		template.save()
+
+		example = self.preview(canal="MAIL", uso="CUOTAS_VENCIDAS", socios=[self.socio.pk]).data["ejemplo"]
+
+		self.assertEqual((example["asunto"], example["texto"]), ("Aviso para Juan", "Juan Paz debe 1 cuota(s) por $1.000,00"))
+
+	@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_SEND_INTERVAL=0)
+	def test_sent_email_notice_delivers_each_personalized_message(self):
+		from django.core import mail
+		from comunicaciones.mail_queue import dispatch_batch
+		from comunicaciones.models import EnvioNotificacion, PrioridadEnvio
+
+		with self.captureOnCommitCallbacks(execute=False):
+			response = self.send(canal="MAIL", uso="COMUNICADO", socios=[self.socio.pk], texto="Mañana no hay entrenamiento.", asunto="Aviso importante")
+
+		self.assertEqual(response.status_code, 201, response.data)
+		envio = EnvioNotificacion.objects.get(notificacion_id=response.data["id"])
+		self.assertEqual((envio.canal, envio.prioridad, envio.asunto), ("MAIL", PrioridadEnvio.MASIVA, "Aviso importante"))
+		dispatch_batch()
+		self.assertEqual(len(mail.outbox), 1)
+		self.assertIn("Aviso importante", mail.outbox[0].subject)
+		self.assertIn("Hola Juan!\n\nMañana no hay entrenamiento.", mail.outbox[0].body)
+
+	def test_announcement_requires_its_text(self):
+		response = self.preview(canal="WHATSAPP", uso="COMUNICADO", socios=[self.socio.pk], texto="  ")
+
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("texto del comunicado", response.data["detail"])
+
+	def test_whatsapp_announcement_param_has_no_line_breaks(self):
+		response = self.preview(canal="WHATSAPP", uso="COMUNICADO", socios=[self.socio.pk], texto="Primera línea\nSegunda línea")
+
+		example = response.data["ejemplo"]
+		self.assertNotIn("parametros", example)
+		self.assertIn("Primera línea\nSegunda línea", example["texto"])
+		from whatsapp.notices import prepare_notice
+		recipients, _ = prepare_notice("COMUNICADO", [self.socio.pk], text="Primera línea\nSegunda línea")
+		self.assertEqual(recipients[0]["parametros"], ["Primera línea Segunda línea"])
+
+	def test_expiring_and_expired_documents_notices(self):
+		self.expiring_document(10)
+		due = (timezone.localdate() + timedelta(days=10)).strftime("%d/%m/%Y")
+
+		expiring = self.preview(canal="MAIL", uso="DOCUMENTACION_POR_VENCER", socios=[self.socio.pk]).data
+		expired = self.preview(canal="MAIL", uso="DOCUMENTACION_VENCIDA", socios=[self.socio.pk]).data
+
+		self.assertIn(f"DNI (vence el {due}, faltan 10 días)", expiring["ejemplo"]["texto"])
+		self.assertEqual(expired["excluidos"][0]["motivo"], "No tiene documentación vencida")
+
+	def test_notice_types_show_category_and_channel_availability(self):
+		types = {item["uso"]: item for item in self.client.get(reverse("comunicaciones-avisos-tipos")).data}
+
+		self.assertEqual(types["COMUNICADO"]["categoria"], "MARKETING")
+		self.assertEqual(types["DEUDA"]["categoria"], "UTILITY")
+		self.assertEqual(types["DEUDA"]["canales"]["MAIL"], "")
+		self.assertEqual(types["DEUDA"]["canales"]["WHATSAPP"], "WhatsApp no está habilitado.")
+
+	def approved_announcement(self):
+		from whatsapp.models import CategoriaPlantilla, EstadoPlantilla, PlantillaWhatsApp
+		return PlantillaWhatsApp.objects.create(
+			nombre="comunicado_general", idioma="es_AR", categoria=CategoriaPlantilla.MARKETING, estado=EstadoPlantilla.APPROVED,
+			uso="COMUNICADO", componentes=[
+				{"type": "HEADER", "format": "TEXT", "text": "Novedades:"},
+				{"type": "BODY", "text": "Hola! Te contamos que:\n\n{{1}}\n\nSaludos!"},
+				{"type": "FOOTER", "text": "Club Universitario de Berisso"},
+			],
+		)
+
+	def test_announcement_free_text_follows_the_approved_template(self):
+		self.approved_announcement()
+
+		example = self.preview(canal="WHATSAPP", uso="COMUNICADO", socios=[self.socio.pk], texto="Mañana no hay práctica.").data["ejemplo"]
+
+		self.assertEqual(
+			example["texto"],
+			"*Novedades:*\n\nHola! Te contamos que:\n\nMañana no hay práctica.\n\nSaludos!\n\n_Club Universitario de Berisso_",
+		)
+
+	def test_notice_types_include_the_message_models(self):
+		self.approved_announcement()
+
+		types = {item["uso"]: item for item in self.client.get(reverse("comunicaciones-avisos-tipos")).data}
+
+		self.assertEqual(types["COMUNICADO"]["modelos"]["WHATSAPP"], {
+			"encabezado": "Novedades:", "cuerpo": "Hola! Te contamos que:\n\n{texto}\n\nSaludos!", "pie": "Club Universitario de Berisso",
+		})
+		self.assertEqual(types["COMUNICADO"]["modelos"]["MAIL"], {"asunto": "Novedades", "cuerpo": "Hola {nombre}!\n\n{texto}"})
+		self.assertIsNone(types["DEUDA"]["modelos"]["WHATSAPP"])
+
+	def test_channel_and_type_must_be_valid(self):
+		self.assertEqual(self.preview(canal="FAX", uso="DEUDA", socios=[self.socio.pk]).status_code, 400)
+		self.assertEqual(self.preview(canal="MAIL", uso="OTRO", socios=[self.socio.pk]).status_code, 400)
+
+
+class EmailTemplateTest(PagoTestBase):
+	def edit(self, uso, **data):
+		return self.client.patch(reverse("comunicaciones-plantilla-email", args=[uso]), data, format="json")
+
+	def test_templates_are_listed_with_their_variables_and_original_text(self):
+		templates = {item["uso"]: item for item in self.client.get(reverse("comunicaciones-plantillas-email")).data}
+
+		self.assertEqual(len(templates), 7)
+		debt = templates["DEUDA"]
+		self.assertEqual(debt["asunto"], "Saldo pendiente de {socio}")
+		self.assertEqual(debt["original"]["asunto"], debt["asunto"])
+		self.assertEqual([item["token"] for item in debt["variables"]], ["{nombre}", "{socio}", "{club}", "{monto}", "{enlace}"])
+
+	def test_editing_a_template_saves_it_and_records_the_change(self):
+		response = self.edit("DEUDA", asunto="Deuda de {socio}", cuerpo="Hola {nombre}, debés ${monto}.")
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.assertEqual(response.data["asunto"], "Deuda de {socio}")
+		self.assertEqual(response.data["original"]["asunto"], "Saldo pendiente de {socio}")
+		changes = EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.CONFIGURACION_MODIFICADA)
+		self.assertEqual(changes.count(), 2)
+
+	def test_unknown_or_missing_variables_are_rejected(self):
+		response = self.edit("DEUDA", asunto="Aviso", cuerpo="Período {periodo}")
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("{periodo}", response.data["cuerpo"])
+
+		response = self.edit("COMUNICADO", asunto="Novedades", cuerpo="Hola {nombre}")
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("{texto}", response.data["cuerpo"])
+
+		response = self.edit("DEUDA", asunto=" ", cuerpo="")
+		self.assertEqual(set(response.data), {"asunto", "cuerpo"})
+
+	def test_unknown_template_returns_not_found(self):
+		self.assertEqual(self.edit("OTRO", asunto="a", cuerpo="b").status_code, 404)
+
+
+class NoticeRecipientsTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from padron.models import Categoria, Docente, Jugador, Liga
+		self.agosto.estado_cuota = EstadoCuotaChoices.VENCIDA_1
+		self.agosto.save(update_fields=["estado_cuota"])
+		self.main = Categoria.objects.create(nombre="Infantiles", anio_vigente=2026, genero="M")
+		self.secondary = Categoria.objects.create(nombre="Juveniles", anio_vigente=2026, genero="M")
+		self.league = Liga.objects.create(nombre="Liga Test", abreviatura="LT")
+		minor = Persona.objects.create(nombre="Tomás", apellido="Sol", dni="50111222", fecha_nacimiento=date(2010, 1, 1))
+		self.player_socio = Socio.objects.create(persona=minor)
+		player = Jugador.objects.create(socio=self.player_socio, categoria=self.main, categoria_secundaria=self.secondary)
+		player.ligas.add(self.league)
+		Docente.objects.create(persona=Persona.objects.create(nombre="Luis", apellido="Doc", dni="30111222"))
+
+	def rows(self, **params):
+		response = self.client.get(reverse("comunicaciones-avisos-destinatarios"), {"uso": "COMUNICADO", **params})
+		self.assertEqual(response.status_code, 200, response.data)
+		return response.data
+
+	def names(self, **params):
+		return [row["nombre"] for row in self.rows(**params)["filas"]]
+
+	def test_announcement_lists_members_and_players_but_not_teachers(self):
+		self.assertEqual(self.names(), ["Juan Paz", "Tomás Sol"])
+		self.assertEqual(self.names(entidad="socios"), ["Juan Paz"])
+		self.assertEqual(self.names(entidad="jugadores"), ["Tomás Sol"])
+
+	def test_category_filter_includes_the_secondary_category(self):
+		self.assertEqual(self.names(categoria=str(self.secondary.pk)), ["Tomás Sol"])
+		self.assertEqual(self.names(categoria="none"), ["Juan Paz"])
+
+	def test_league_age_financial_and_documentation_filters(self):
+		self.assertEqual(self.names(liga=str(self.league.pk)), ["Tomás Sol"])
+		self.assertEqual(self.names(edad_max="17"), ["Tomás Sol"])
+		self.assertEqual(self.names(financiero="vencido"), ["Juan Paz"])
+		self.assertEqual(self.names(financiero="al_dia"), ["Tomás Sol"])
+		row = self.rows(entidad="jugadores")["filas"][0]
+		self.assertEqual(self.names(documental=row["estado_documental"]), ["Tomás Sol"])
+		self.assertEqual(self.rows(entidad="socios")["filas"][0]["estado_documental_display"], "No corresponde")
+
+	def test_debt_notice_lists_only_overdue_members_with_their_amount(self):
+		rows = self.rows(uso="DEUDA")["filas"]
+
+		self.assertEqual([(row["nombre"], row["cuotas_vencidas"], row["monto_vencido"]) for row in rows], [("Juan Paz", 1, "1000.00")])
+
+	def test_due_reminder_defaults_to_the_next_period(self):
+		today = timezone.localdate()
+		crear_cuota_con_cargo(self.cuenta, "2099-01", "1000.00", venc1=today + timedelta(days=40), venc2=today + timedelta(days=50))
+		crear_cuota_con_cargo(self.cuenta, "2098-12", "1000.00", venc1=today + timedelta(days=10), venc2=today + timedelta(days=20))
+
+		data = self.rows(uso="RECORDATORIO_CUOTA")
+		chosen = self.rows(uso="RECORDATORIO_CUOTA", periodo="2099-01")
+
+		self.assertEqual((data["periodos"], data["periodo"]), (["2098-12", "2099-01"], "2098-12"))
+		self.assertEqual([row["periodo"] for row in chosen["filas"]], ["2099-01"])
+
+	def test_invalid_filters_are_rejected(self):
+		url = reverse("comunicaciones-avisos-destinatarios")
+		self.assertEqual(self.client.get(url, {"uso": "OTRO"}).status_code, 400)
+		self.assertEqual(self.client.get(url, {"uso": "COMUNICADO", "entidad": "docentes"}).status_code, 400)
+		self.assertEqual(self.client.get(url, {"uso": "COMUNICADO", "financiero": "raro"}).status_code, 400)
+
+
+class SuggestSociosTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from padron.models import Categoria, Jugador, VinculoFamiliar
+		self.socio.persona.telefono = "221 555-1234"
+		self.socio.persona.save()
+		minor = Persona.objects.create(nombre="Tomás", apellido="Paz", dni="50111222", fecha_nacimiento=date(2015, 1, 1))
+		self.minor_socio = Socio.objects.create(persona=minor)
+		player = Jugador.objects.create(socio=self.minor_socio, categoria=Categoria.objects.create(nombre="Infantiles", anio_vigente=2026, genero="M"))
+		self.father = Persona.objects.create(nombre="Luis", apellido="Gómez", dni="28111222", telefono="2215550001")
+		VinculoFamiliar.objects.create(jugador=player, persona=self.father, relacion="Padre", responsable_legal=True)
+
+	def receipt(self, **values):
+		from whatsapp.receipt_readers import ReceiptData
+		return ReceiptData(is_receipt=True, **values)
+
+	def test_phone_of_the_member_suggests_the_member(self):
+		from whatsapp.matching import suggest_socios
+
+		suggestions = suggest_socios("5492215551234", receipt=self.receipt(amount=Decimal("1500.00")))
+
+		self.assertEqual(suggestions[0]["socio_id"], self.socio.pk)
+		self.assertEqual(suggestions[0]["motivos"], ["El teléfono es del socio"])
+		self.assertTrue(suggestions[0]["por_telefono"])
+
+	def test_phone_matches_come_before_other_matches(self):
+		from whatsapp.matching import suggest_socios
+
+		suggestions = suggest_socios("5492215550001", receipt=self.receipt(payer_cuit="20567890123"))
+
+		self.assertEqual(
+			[(item["socio_id"], item["por_telefono"]) for item in suggestions],
+			[(self.minor_socio.pk, True), (self.socio.pk, False)],
+		)
+
+	def test_phone_of_a_relative_suggests_the_player(self):
+		from whatsapp.matching import suggest_socios
+
+		suggestions = suggest_socios("5492215550001", receipt=self.receipt(payer_name="GOMEZ LUIS"))
+
+		self.assertEqual(suggestions[0]["socio_id"], self.minor_socio.pk)
+		self.assertEqual(suggestions[0]["motivos"], ["El teléfono es de un familiar (Luis Gómez)", "El nombre del ordenante coincide"])
+
+	def test_cuit_matches_the_document_of_a_relative(self):
+		from whatsapp.matching import suggest_socios
+
+		suggestions = suggest_socios("5491100000000", receipt=self.receipt(payer_cuit="20281112223"))
+
+		self.assertEqual([item["socio_id"] for item in suggestions], [self.minor_socio.pk])
+
+	def test_first_name_and_surname_in_the_message_are_enough(self):
+		from whatsapp.matching import socios_named_in_texts
+
+		self.minor_socio.persona.nombre = "Tomás Agustín"
+		self.minor_socio.persona.apellido = "Paz Ruiz"
+		self.minor_socio.persona.save()
+
+		self.assertEqual(socios_named_in_texts(["Es la cuota de tomas paz."]), [self.minor_socio.pk])
+		self.assertEqual(socios_named_in_texts(["Es la cuota de Tomás"]), [])
+		self.assertEqual(socios_named_in_texts(["Es la cuota de Agustín Ruiz"]), [])
+
+	def test_a_name_in_the_message_comes_before_phone_matches(self):
+		from whatsapp.matching import suggest_socios
+
+		suggestions = suggest_socios("5492215551234", texts=["Pago de Tomás Paz"])
+
+		self.assertEqual(
+			[(item["socio_id"], item["por_nombre"], item["por_telefono"]) for item in suggestions],
+			[(self.minor_socio.pk, True, False), (self.socio.pk, False, True)],
+		)
+		self.assertEqual(suggestions[0]["motivos"], ["Nombre indicado en el mensaje"])
+
+	def test_unknown_payer_has_no_suggestions(self):
+		from whatsapp.matching import suggest_socios
+
+		self.assertEqual(suggest_socios("", "BSUID", self.receipt()), [])
+
+
+@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="token", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="WABA")
+class WhatsAppReceiptApprovalTest(PagoTestBase):
+	def setUp(self):
+		super().setUp()
+		from whatsapp.models import ComprobanteTransferencia, DireccionMensaje, EstadoComprobanteTransferencia, MensajeWhatsApp, TipoMensaje
+		message = MensajeWhatsApp.objects.create(
+			wamid="wamid.receipt", direccion=DireccionMensaje.ENTRANTE, telefono="5492215551234", tipo=TipoMensaje.IMAGE,
+			contenido={"type": "image", "profile_name": "Juan"},
+		)
+		self.receipt = ComprobanteTransferencia.objects.create(
+			mensaje=message, telefono="5492215551234", estado=EstadoComprobanteTransferencia.PENDIENTE_APROBACION,
+			monto=Decimal("1000.00"), numero_operacion="OP9",
+		)
+
+	def approve(self, **data):
+		payload = {"socio_ids": [self.socio.pk], "monto": "1000.00", "fecha_operacion": "2026-12-10", **data}
+		return self.client.post(reverse("whatsapp-comprobante-aprobar", args=[self.receipt.pk]), payload, format="json")
+
+	def reject(self, **data):
+		payload = {"motivo": "Ilegible", "monto": "1000.00", "fecha_operacion": "2026-12-10", **data}
+		return self.client.post(reverse("whatsapp-comprobante-rechazar", args=[self.receipt.pk]), payload, format="json")
+
+	def second_member(self, *amounts):
+		persona = Persona.objects.create(nombre="Ana", apellido="Paz", dni="56789013")
+		socio = Socio.objects.create(persona=persona)
+		cuenta = account_for(socio)
+		cuotas = [crear_cuota_con_cargo(cuenta, f"2026-{8 + index:02d}", amount) for index, amount in enumerate(amounts)]
+		return socio, cuotas
+
+	def allocation(self, socios, monto):
+		return self.client.get(reverse("whatsapp-comprobantes-imputacion"), {"socios": ",".join(str(pk) for pk in socios), "monto": monto})
+
+	def test_approval_registers_the_payment_and_audits_it(self):
+		from whatsapp.models import EstadoComprobanteTransferencia
+
+		response = self.approve(numero_operacion="OP10")
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.receipt.refresh_from_db()
+		self.agosto.refresh_from_db()
+		payment = self.receipt.pagos.get()
+		self.assertEqual(self.receipt.estado, EstadoComprobanteTransferencia.APROBADO)
+		self.assertEqual((self.receipt.numero_operacion, self.receipt.fecha_operacion), ("OP10", date(2026, 12, 10)))
+		self.assertEqual(self.agosto.estado_cuota, EstadoCuotaChoices.PAGA)
+		self.assertEqual([item["numero"] for item in response.data["recibos"]], [Comprobante.objects.get(pago=payment).numero])
+		self.assertTrue(ItemPago.objects.filter(pago=payment, medio_de_pago="Transferencia").exists())
+		self.assertTrue(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_APROBADO, entidad_id=self.receipt.pk).exists())
+
+	def test_amount_and_date_are_required_but_the_operation_number_is_not(self):
+		self.assertEqual(self.approve(monto="").status_code, 400)
+		self.assertEqual(self.approve(fecha_operacion="").status_code, 400)
+		self.assertEqual(self.reject(monto="").status_code, 400)
+		self.assertEqual(self.reject(fecha_operacion="").status_code, 400)
+		self.assertEqual(self.approve(numero_operacion="").status_code, 200)
+
+	def test_one_and_a_half_cuotas_of_one_member(self):
+		data = self.allocation([self.socio.pk], "1500").data
+
+		cuotas = data["socios"][0]["cuotas"]
+		self.assertEqual(
+			[(cuota["periodo"], cuota["aplicado"], cuota["completa"]) for cuota in cuotas],
+			[("2026-08", "1000.00", True), ("2026-09", "500.00", False)],
+		)
+		self.assertEqual((data["socios"][0]["monto"], data["sobrante"]), ("1500.00", "0.00"))
+
+	def test_payment_for_two_members_alternates_their_oldest_cuotas(self):
+		other, _ = self.second_member("800.00", "800.00")
+
+		data = self.allocation([self.socio.pk, other.pk], "2500").data
+
+		self.assertEqual(
+			[[(cuota["periodo"], cuota["aplicado"]) for cuota in part["cuotas"]] for part in data["socios"]],
+			[[("2026-08", "1000.00"), ("2026-09", "700.00")], [("2026-08", "800.00")]],
+		)
+		self.assertEqual([part["monto"] for part in data["socios"]], ["1700.00", "800.00"])
+
+	def test_amount_above_the_debt_leaves_a_surplus(self):
+		data = self.allocation([self.socio.pk], "2300").data
+
+		self.assertEqual(data["sobrante"], "300.00")
+		response = self.approve(monto="2300.00")
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("supera la deuda", response.data["detail"])
+
+	def test_approval_for_two_members_registers_one_payment_each(self):
+		other, (other_cuota,) = self.second_member("800.00")
+
+		response = self.approve(socio_ids=[self.socio.pk, other.pk], monto="1300.00")
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.assertEqual(self.receipt.pagos.count(), 2)
+		self.assertEqual([item["socio"] for item in response.data["recibos"]], ["Juan Paz", "Ana Paz"])
+		self.assertEqual(self.aplicado(self.agosto), Decimal("1000.00"))
+		self.assertEqual(self.aplicado(other_cuota), Decimal("300.00"))
+
+	def test_the_same_member_cannot_be_chosen_twice(self):
+		response = self.approve(socio_ids=[self.socio.pk, self.socio.pk])
+
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("más de una vez", response.data["detail"])
+
+	def test_approved_receipt_uses_the_validated_payment_channel(self):
+		from unittest.mock import patch
+		from configuracion.models import ConfiguracionGeneral
+		config = ConfiguracionGeneral.load()
+		config.whatsapp_habilitado = True
+		config.canal_recibo_pago_manual = "WHATSAPP"
+		config.canal_recibo_pago_validado = "MAIL"
+		config.save()
+
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				self.assertEqual(self.approve().status_code, 200)
+
+		tasks = [call.args[0] for call in async_task.call_args_list]
+		self.assertIn("finanzas.tasks.enviar_comprobante_pago_email", tasks)
+		self.assertNotIn("whatsapp.tasks.send_payment_receipt", tasks)
+
+	def enable_chat_receipt(self):
+		from configuracion.models import ConfiguracionGeneral
+		config = ConfiguracionGeneral.load()
+		config.whatsapp_habilitado = True
+		config.enviar_recibo_en_ventana = True
+		config.canal_recibo_pago_validado = "MAIL"
+		config.save()
+
+	@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="t", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="W")
+	def test_receipt_goes_by_chat_when_approved_inside_the_window(self):
+		from unittest.mock import patch
+		from comunicaciones.models import EnvioNotificacion
+
+		self.enable_chat_receipt()
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				self.assertEqual(self.approve().status_code, 200)
+
+		tasks = [call.args[0] for call in async_task.call_args_list]
+		self.assertNotIn("finanzas.tasks.enviar_comprobante_pago_email", tasks)
+		delivery = EnvioNotificacion.objects.get(canal="WHATSAPP")
+		self.assertEqual(delivery.datos_whatsapp["telefono"], "5492215551234")
+		self.assertTrue(delivery.datos_whatsapp["recibo_en_chat"])
+		self.assertIsNotNone(delivery.comprobante_id)
+
+	@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="t", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="W")
+	def test_receipt_uses_the_configured_channel_after_the_window(self):
+		from datetime import timedelta
+		from unittest.mock import patch
+		from comunicaciones.models import EnvioNotificacion
+
+		self.enable_chat_receipt()
+		message = self.receipt.mensaje
+		message.creado_en = timezone.now() - timedelta(hours=25)
+		message.save()
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				self.assertEqual(self.approve().status_code, 200)
+
+		tasks = [call.args[0] for call in async_task.call_args_list]
+		self.assertIn("finanzas.tasks.enviar_comprobante_pago_email", tasks)
+		self.assertFalse(EnvioNotificacion.objects.filter(canal="WHATSAPP").exists())
+
+	def test_a_receipt_cannot_be_approved_twice(self):
+		self.assertEqual(self.approve().status_code, 200)
+		second = self.approve()
+
+		self.assertEqual(second.status_code, 400)
+		self.assertIn("ya fue aprobado", second.data["detail"])
+		self.assertEqual(Pago.objects.count(), 1)
+
+	def test_invalid_payments_leave_the_receipt_pending(self):
+		from whatsapp.models import EstadoComprobanteTransferencia
+
+		response = self.approve(monto="5000.00")
+
+		self.assertEqual(response.status_code, 400)
+		self.receipt.refresh_from_db()
+		self.assertEqual(self.receipt.estado, EstadoComprobanteTransferencia.PENDIENTE_APROBACION)
+
+	def test_rejection_requires_a_reason_and_notifies_when_configured(self):
+		from unittest.mock import MagicMock, patch
+		from configuracion.models import ConfiguracionGeneral
+		from whatsapp.approval import notify_receipt_rejection
+		from whatsapp.models import EstadoComprobanteTransferencia
+
+		self.assertEqual(self.reject(motivo=" ").status_code, 400)
+		config = ConfiguracionGeneral.load()
+		config.notificar_rechazo_comprobante = True
+		config.save()
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				response = self.reject(motivo="El monto no coincide")
+
+		self.assertEqual(response.data["estado"], EstadoComprobanteTransferencia.RECHAZADO)
+		async_task.assert_called_once_with("whatsapp.tasks.notify_receipt_rejection", self.receipt.pk)
+		client = MagicMock()
+		client.send_text.return_value = "wamid.reject"
+		self.receipt.mensaje.creado_en = timezone.now()
+		self.receipt.mensaje.save()
+		notify_receipt_rejection(self.receipt.pk, client=client)
+		self.assertIn("*Motivo:* El monto no coincide", client.send_text.call_args.args[1])
+
+	def test_resolved_receipts_keep_the_chosen_socio(self):
+		self.assertEqual(self.reject(socio_ids=[self.socio.pk]).status_code, 200)
+		response = self.client.get(reverse("whatsapp-comprobante-detalle", args=[self.receipt.pk]))
+		self.assertEqual([item["socio_id"] for item in response.data["socios"]], [self.socio.pk])
+		self.assertEqual(self.reject().status_code, 400)
+
+	def test_approval_keeps_the_socio(self):
+		response = self.approve()
+		self.assertEqual([item["socio_id"] for item in response.data["socios"]], [self.socio.pk])
+
+	def test_rejection_with_an_unknown_socio_fails(self):
+		self.assertEqual(self.reject(socio_ids=[999999]).status_code, 400)
+
+	def test_rejection_without_notification_sends_nothing(self):
+		from unittest.mock import patch
+
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				self.reject()
+		async_task.assert_not_called()
+
+	def test_a_file_can_be_marked_as_not_a_receipt_without_notifying(self):
+		from unittest.mock import patch
+		from auditoria.models import AccionAuditoriaChoices, EventoAuditoria
+		from whatsapp.models import EstadoComprobanteTransferencia
+
+		url = reverse("whatsapp-comprobante-descartar", args=[self.receipt.pk])
+		with patch("django_q.tasks.async_task") as async_task:
+			with self.captureOnCommitCallbacks(execute=True):
+				response = self.client.post(url)
+
+		self.assertEqual(response.status_code, 200, response.data)
+		self.assertEqual(response.data["estado"], EstadoComprobanteTransferencia.NO_ES_COMPROBANTE)
+		async_task.assert_not_called()
+		self.assertTrue(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_DESCARTADO).exists())
+		self.assertEqual(self.client.post(url).status_code, 400)
+		self.assertEqual(self.approve().status_code, 400)
+
+	def test_list_count_and_file(self):
+		from django.core.files.base import ContentFile
+		import shutil
+		import tempfile
+
+		media_root = tempfile.mkdtemp()
+		self.addCleanup(shutil.rmtree, media_root, ignore_errors=True)
+		with override_settings(MEDIA_ROOT=media_root):
+			self.receipt.archivo.save("c.jpg", ContentFile(b"jpeg"), save=True)
+			self.receipt.tipo_mime = "image/jpeg"
+			self.receipt.save()
+			file_response = self.client.get(reverse("whatsapp-comprobante-archivo", args=[self.receipt.pk]))
+			self.assertEqual((file_response.status_code, b"".join(file_response.streaming_content)), (200, b"jpeg"))
+
+		self.assertEqual(self.client.get(reverse("whatsapp-comprobantes-pendientes")).data["cantidad"], 1)
+		rows = self.client.get(reverse("whatsapp-comprobantes"), {"estado": "PENDIENTE_APROBACION"}).data
+		self.assertEqual((rows[0]["id"], rows[0]["nombre_perfil"], rows[0]["tiene_archivo"]), (self.receipt.pk, "Juan", True))
+
+	def test_allocation_requires_members_and_amount(self):
+		self.assertEqual(self.allocation([self.socio.pk], "").status_code, 400)
+		self.assertEqual(self.allocation([], "1000").status_code, 400)
+
+	def test_an_operation_already_approved_for_the_same_amount_cannot_be_approved_again(self):
+		from whatsapp.models import ComprobanteTransferencia, EstadoComprobanteTransferencia
+		ComprobanteTransferencia.objects.create(
+			mensaje=self.receipt.mensaje, telefono="5492215550000", estado=EstadoComprobanteTransferencia.APROBADO,
+			monto=Decimal("1000.00"), numero_operacion="OP77",
+		)
+
+		response = self.approve(numero_operacion="OP77")
+
+		self.assertEqual(response.status_code, 400)
+		self.assertIn("OP77", response.data["detail"])
+		self.assertEqual(self.approve(numero_operacion="OP78").status_code, 200)

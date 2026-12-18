@@ -106,6 +106,18 @@ def documentation_status():
     }
 
 
+def payment_review_status():
+    from django.db.models import Min
+
+    from whatsapp.approval import PENDING_STATES
+    from whatsapp.models import ComprobanteTransferencia
+
+    pending = ComprobanteTransferencia.objects.filter(estado__in=PENDING_STATES).aggregate(
+        count=Count("pk"), oldest=Min("creado_en")
+    )
+    return {"pending": pending["count"], "oldest": pending["oldest"]}
+
+
 def home_summary():
     now = timezone.now()
     year = get_anio_actual()
@@ -115,6 +127,7 @@ def home_summary():
         "cuotas": cuota_situation(period),
         "income": month_income(period),
         "alerts": {
+            "payment_review": payment_review_status(),
             "categories_updated": categories_status()["actualizadas"],
             "recategorization": recategorization_status(year),
             "last_generation": last_generation(),

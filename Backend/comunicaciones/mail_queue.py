@@ -242,6 +242,14 @@ def cancellation_reason(envio, now):
     return None
 
 
+def mail_content(envio):
+    if envio.contenido:
+        return envio.asunto or envio.notificacion.asunto or envio.notificacion.titulo, envio.contenido
+    notificacion = envio.notificacion
+    values = socio_variables(envio.socio)
+    return personalize(notificacion.asunto or notificacion.titulo, values), personalize(notificacion.contenido, values)
+
+
 def mail_attachments(envio):
     if envio.comprobante_id is None:
         return []
@@ -417,15 +425,8 @@ def dispatch_batch():
                 if connection is None:
                     connection = get_connection(fail_silently=False)
                     connection.open()
-                notificacion = envio.notificacion
-                values = socio_variables(envio.socio)
-                build_email_message(
-                    address,
-                    personalize(notificacion.asunto or notificacion.titulo, values),
-                    personalize(notificacion.contenido, values),
-                    mail_attachments(envio),
-                    connection,
-                ).send(fail_silently=False)
+                subject, body = mail_content(envio)
+                build_email_message(address, subject, body, mail_attachments(envio), connection).send(fail_silently=False)
             except Exception as exc:
                 kind = classify_error(exc)
                 detail = error_detail(exc)

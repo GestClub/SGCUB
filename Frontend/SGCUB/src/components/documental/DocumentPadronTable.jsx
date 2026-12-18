@@ -328,7 +328,7 @@ export default function DocumentPadronTable({ rows, personas, filters, onFilters
               ? 'Solo se avisa por email a jugadores activos con documentos vencidos, por vencer o faltantes'
               : 'Prepara un email para los jugadores de la selección. Los docentes y quienes están al día quedan afuera.'}
           >
-            Avisar por email{notifiable.length > 0 && ` (${formatCount(notifiable.length)})`}
+            Notificar{notifiable.length > 0 && ` (${formatCount(notifiable.length)})`}
           </PrimaryButton>
           <ExportMenu
             title="Control documental: personas seleccionadas"

@@ -204,6 +204,33 @@ def pending_documents(persona):
     return sorted(pending, key=lambda documento: (STATE_SEVERITY.index(documento["estado"]), documento["fecha_vencimiento"] or date.min))
 
 
+PENDING_DETAILS = {
+    VENCIDO: lambda due_date: f"vencido el {due_date:%d/%m/%Y}",
+    POR_VENCER: lambda due_date: f"vence el {due_date:%d/%m/%Y}",
+    FALTANTE: lambda due_date: "sin presentar",
+}
+
+
+def persona_pending_documents(persona, perfil=PERFIL_JUGADOR):
+    today = timezone.localdate()
+    alert_days = ConfiguracionGeneral.load().dias_alerta_documentos
+    tipos = [tipo for tipo in TipoDocumento.objects.filter(activo=True).order_by("-obligatorio", "nombre") if applies_to(tipo, perfil)]
+    documents = latest_documents([persona.pk], tipos)
+    documentos = [
+        serialize_document(tipo, documents.get((persona.pk, tipo.pk)), today, alert_days)
+        for tipo in tipos
+        if tipo.obligatorio or (persona.pk, tipo.pk) in documents
+    ]
+    return pending_documents({"documentos": documentos})
+
+
+def pending_documents_text(persona, perfil=PERFIL_JUGADOR):
+    return ", ".join(
+        f"{documento['tipo_documento_nombre']} ({PENDING_DETAILS[documento['estado']](documento['fecha_vencimiento'])})"
+        for documento in persona_pending_documents(persona, perfil)
+    )
+
+
 def parse_padron_filters(params):
     situacion = params.get("situacion") or None
     perfil = params.get("perfil") or None

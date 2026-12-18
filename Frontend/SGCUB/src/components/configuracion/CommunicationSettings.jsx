@@ -1,8 +1,18 @@
 import { useState, useEffect } from 'react'
 import { Modal, Text } from '@mantine/core'
 import { IntegerInput } from './formattedInputs'
-import { BUTTON_CLASSES, SMALL_BUTTON_CLASSES, compactInputClass } from './settingsForm'
-import { CompactField, SettingsSection } from './settingsParts'
+import { BUTTON_CLASSES, RECEIPT_CHANNEL_OPTIONS, SMALL_BUTTON_CLASSES, compactInputClass } from './settingsForm'
+import { CompactField, CompactSelect, SettingsSection } from './settingsParts'
+import EmailTemplatesSettings from './EmailTemplatesSettings'
+import WhatsAppSettings from './WhatsAppSettings'
+import WhatsAppReceiptSettings from './WhatsAppReceiptSettings'
+import useWhatsAppStatus from '../../hooks/useWhatsAppStatus'
+
+const CHANNEL_OPTIONS = [
+  { value: 'MAIL', label: 'Email', needsWhatsApp: false },
+  { value: 'WHATSAPP', label: 'WhatsApp', needsWhatsApp: true },
+  { value: 'AMBOS', label: 'Email y WhatsApp', needsWhatsApp: true },
+]
 
 const MENSAJE_CUMPLEANOS_DEFAULT = `¡Hola {nombre}!
 
@@ -20,7 +30,8 @@ const NOTIFICATIONS = [
     field: 'notificar_recordatorio_vencimiento',
     label: 'Recordatorio antes del vencimiento',
     description: 'Recuerda que la cuota está por vencer, con la anticipación indicada.',
-    withReminderDays: true,
+    daysField: 'dias_recordatorio_vencimiento',
+    channelField: 'canal_recordatorio_vencimiento',
   },
   {
     field: 'notificar_cuota_vencida',
@@ -33,9 +44,17 @@ const NOTIFICATIONS = [
     description: 'Avisa cuando cambia el monto o las fechas de una cuota (becas, descuentos, nueva configuración).',
   },
   {
-    field: 'notificar_comprobante_pago',
-    label: 'Enviar comprobantes de pago',
-    description: 'Envía por email el comprobante cada vez que se registra un pago.',
+    field: 'recibos_de_pago',
+    label: 'Recibo de los pagos registrados manualmente',
+    description: 'Envía el recibo cada vez que se registra un pago desde el sistema. El de los comprobantes recibidos por WhatsApp se configura en su sección.',
+    receiptChannelField: 'canal_recibo_pago_manual',
+  },
+  {
+    field: 'notificar_documentacion_por_vencer',
+    label: 'Documentación por vencer',
+    description: 'Avisa que un documento está por vencer, con la anticipación indicada, y el día en que vence.',
+    daysField: 'dias_notificar_documentacion',
+    channelField: 'canal_documentacion_por_vencer',
   },
   {
     field: 'notificar_cumpleanos',
@@ -90,11 +109,11 @@ function BirthdayMessageModal({ opened, initialValue, onClose, onSave, error }) 
             onChange={(e) => setValue(e.target.value)}
           />
           {error && <p className="text-sm font-medium text-error" role="alert">{error}</p>}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-on-surface-variant/80">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-on-surface-variant">
             <span>
               Podés usar <code className="bg-surface-container-low px-1 py-0.5 rounded text-primary font-mono">{'{nombre}'}</code> para el nombre del socio y <code className="bg-surface-container-low px-1 py-0.5 rounded text-primary font-mono">{'{club}'}</code> para el club.
             </span>
-            <span className="font-mono">{value.length}/1500</span>
+            <span className="tabular-nums">{value.length}/1500</span>
           </div>
         </div>
 
@@ -105,7 +124,7 @@ function BirthdayMessageModal({ opened, initialValue, onClose, onSave, error }) 
             onClick={handleReset}
           >
             <span className="material-symbols-outlined text-[16px]" aria-hidden="true">restart_alt</span>
-            Restablecer plantilla original
+            Restablecer el mensaje original
           </button>
           <div className="flex items-center gap-2 ml-auto">
             <button
@@ -129,7 +148,72 @@ function BirthdayMessageModal({ opened, initialValue, onClose, onSave, error }) 
   )
 }
 
-function NotificationOption({ option, form, errors, setField, onOpenBirthdayModal }) {
+function ChannelSelect({ option, form, errors, setField, checked, whatsappAvailable }) {
+  const id = option.channelField
+  const value = form[id] || 'MAIL'
+  const needsUnavailableWhatsApp = !whatsappAvailable && value !== 'MAIL'
+  return (
+    <CompactField
+      id={id}
+      label="Canal"
+      error={errors[id]}
+      notice={needsUnavailableWhatsApp ? 'WhatsApp no está habilitado: por ahora sale solo por email.' : ''}
+    >
+      <CompactSelect
+        id={id}
+        className="w-48"
+        value={value}
+        onChange={(event) => setField(id, event.target.value)}
+        disabled={!checked}
+        invalid={Boolean(errors[id])}
+      >
+        {CHANNEL_OPTIONS.map((channel) => (
+          <option key={channel.value} value={channel.value} disabled={channel.needsWhatsApp && !whatsappAvailable}>
+            {channel.label}
+          </option>
+        ))}
+      </CompactSelect>
+    </CompactField>
+  )
+}
+
+function ReceiptOption({ option, form, errors, setField, whatsappAvailable }) {
+  const field = option.receiptChannelField
+  const value = form[field] || 'NINGUNO'
+  const fallback = !whatsappAvailable && value === 'WHATSAPP'
+  return (
+    <li className="flex flex-col gap-2 py-2.5">
+      <div className="flex flex-col gap-0.5 pl-7">
+        <p className="text-base font-medium text-on-surface">{option.label}</p>
+        <p className="text-sm text-on-surface-variant">{option.description}</p>
+      </div>
+      <div className="pl-7">
+        <CompactField
+          id={field}
+          label="Canal"
+          error={errors[field]}
+          notice={fallback ? 'WhatsApp no está habilitado: por ahora sale por email.' : ''}
+        >
+          <CompactSelect
+            id={field}
+            className="w-48"
+            value={value}
+            onChange={(event) => setField(field, event.target.value)}
+            invalid={Boolean(errors[field])}
+          >
+            {RECEIPT_CHANNEL_OPTIONS.map((item) => (
+              <option key={item.value} value={item.value} disabled={item.needsWhatsApp && !whatsappAvailable && value !== item.value}>
+                {item.label}
+              </option>
+            ))}
+          </CompactSelect>
+        </CompactField>
+      </div>
+    </li>
+  )
+}
+
+function NotificationOption({ option, form, errors, setField, onOpenBirthdayModal, whatsappAvailable }) {
   const id = `notificacion-${option.field}`
   const checked = Boolean(form[option.field])
   return (
@@ -149,21 +233,26 @@ function NotificationOption({ option, form, errors, setField, onOpenBirthdayModa
           <p id={`${id}-descripcion`} className="text-sm text-on-surface-variant">{option.description}</p>
         </div>
       </div>
-      {option.withReminderDays && (
-        <div className="pl-7">
-          <CompactField id="dias_recordatorio_vencimiento" label="Días de anticipación" error={errors.dias_recordatorio_vencimiento}>
-            <div className="w-20">
-              <IntegerInput
-                id="dias_recordatorio_vencimiento"
-                unit="días"
-                maxLength={2}
-                value={form.dias_recordatorio_vencimiento}
-                onChange={(value) => setField('dias_recordatorio_vencimiento', value)}
-                disabled={!checked}
-                invalid={Boolean(errors.dias_recordatorio_vencimiento)}
-              />
-            </div>
-          </CompactField>
+      {(option.channelField || option.daysField) && (
+        <div className="flex flex-wrap items-start gap-4 pl-7">
+          {option.channelField && (
+            <ChannelSelect option={option} form={form} errors={errors} setField={setField} checked={checked} whatsappAvailable={whatsappAvailable} />
+          )}
+          {option.daysField && (
+            <CompactField id={option.daysField} label="Días de anticipación" error={errors[option.daysField]}>
+              <div className="w-24">
+                <IntegerInput
+                  id={option.daysField}
+                  unit="días"
+                  maxLength={3}
+                  value={form[option.daysField]}
+                  onChange={(value) => setField(option.daysField, value)}
+                  disabled={!checked}
+                  invalid={Boolean(errors[option.daysField])}
+                />
+              </div>
+            </CompactField>
+          )}
         </div>
       )}
       {option.withBirthdayMessage && (
@@ -191,6 +280,8 @@ export default function CommunicationSettings({ config }) {
   const errors = config.errors.general
   const setField = config.setGeneralField
   const [birthdayModalOpen, setBirthdayModalOpen] = useState(false)
+  const whatsapp = useWhatsAppStatus()
+  const whatsappAvailable = Boolean(whatsapp.status?.configurado && form.whatsapp_habilitado)
 
   return (
     <div className="flex flex-col">
@@ -199,7 +290,16 @@ export default function CommunicationSettings({ config }) {
         title="Notificaciones automáticas"
       >
         <ul className="-my-2.5 divide-y divide-outline-variant/20">
-          {NOTIFICATIONS.map((option) => (
+          {NOTIFICATIONS.map((option) => (option.receiptChannelField ? (
+            <ReceiptOption
+              key={option.field}
+              option={option}
+              form={form}
+              errors={errors}
+              setField={setField}
+              whatsappAvailable={whatsappAvailable}
+            />
+          ) : (
             <NotificationOption
               key={option.field}
               option={option}
@@ -207,14 +307,15 @@ export default function CommunicationSettings({ config }) {
               errors={errors}
               setField={setField}
               onOpenBirthdayModal={() => setBirthdayModalOpen(true)}
+              whatsappAvailable={whatsappAvailable}
             />
-          ))}
+          )))}
         </ul>
       </SettingsSection>
 
       <SettingsSection
         icon="mail"
-        title="Servicio de mail"
+        title="Servicio de email"
       >
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <CompactField id="email_nombre_remitente" label="Nombre del remitente" error={errors.email_nombre_remitente}>
@@ -247,7 +348,7 @@ export default function CommunicationSettings({ config }) {
               />
             </div>
           </CompactField>
-          <CompactField id="email_reserva_critica" label="Reservados para comprobantes de pago" error={errors.email_reserva_critica}>
+          <CompactField id="email_reserva_critica" label="Reservados para recibos de pago" error={errors.email_reserva_critica}>
             <div className="w-28">
               <IntegerInput
                 id="email_reserva_critica"
@@ -261,9 +362,15 @@ export default function CommunicationSettings({ config }) {
           </CompactField>
         </div>
         <p className="mt-4 text-sm text-on-surface-variant">
-          Gmail permite hasta 500 emails por día. Los avisos masivos se reparten en varios días para no superar el límite, y la reserva garantiza que los comprobantes de pago salgan siempre.
+          Gmail permite hasta 500 emails por día. Los avisos masivos se reparten en varios días para no superar el límite, y la reserva garantiza que los recibos de pago salgan siempre.
         </p>
       </SettingsSection>
+
+      <EmailTemplatesSettings />
+
+      <WhatsAppSettings form={form} errors={errors} setField={setField} whatsapp={whatsapp} />
+
+      <WhatsAppReceiptSettings form={form} errors={errors} setField={setField} whatsappAvailable={whatsappAvailable} />
 
       <BirthdayMessageModal
         opened={birthdayModalOpen}

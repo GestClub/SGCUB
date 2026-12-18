@@ -84,15 +84,15 @@ class ConfiguracionGeneralTests(APITestCase):
         self.assertEqual(response.status_code, 405)
 
     def test_registra_cada_cambio_en_el_historial_con_el_responsable(self):
-        response = self.actualizar(cuotas_vencidas_morosidad=3, notificar_comprobante_pago=True, club_nombre="Club Universitario de Berisso")
+        response = self.actualizar(cuotas_vencidas_morosidad=3, canal_recibo_pago_manual="MAIL", club_nombre="Club Universitario de Berisso")
 
         self.assertEqual(response.status_code, 200, response.data)
         cambios = {cambio["campo"]: cambio for cambio in config_changes()}
-        self.assertEqual(set(cambios), {"Cuotas vencidas para considerar moroso", "Enviar comprobantes de pago"})
+        self.assertEqual(set(cambios), {"Cuotas vencidas para considerar moroso", "Recibo de los pagos registrados manualmente"})
         morosidad = cambios["Cuotas vencidas para considerar moroso"]
         self.assertEqual((morosidad["seccion"], morosidad["valor_anterior"], morosidad["valor_nuevo"]), ("Finanzas", "1", "3"))
         self.assertEqual((morosidad["usuario"], morosidad["responsable"]), (self.usuario, "Marta Ruiz"))
-        self.assertEqual(cambios["Enviar comprobantes de pago"]["valor_nuevo"], "Sí")
+        self.assertEqual(cambios["Recibo de los pagos registrados manualmente"]["valor_nuevo"], "Email")
         self.assertEqual(
             set(configuration_events().values_list("autorizante_id", flat=True)), {authorizer_id("Marta Ruiz")},
         )
@@ -721,3 +721,62 @@ class RestoreBackupTests(APITestCase):
             format="json",
         )
         self.assertEqual(res_busy.status_code, 409)
+
+
+class WhatsAppConfigurationTests(APITestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="admin", first_name="Laura", last_name="Gómez")
+        self.client.force_authenticate(user=self.user)
+        ConfiguracionGeneral.objects.all().delete()
+
+    def save(self, **values):
+        return self.client.post(
+            reverse("configuracion-guardar"),
+            {"responsable": authorizer_id("Marta Ruiz"), "general": values},
+            format="json",
+        )
+
+    def test_initial_values_keep_email_and_document_alerts(self):
+        response = self.client.get(reverse("configuracion-general"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["whatsapp_habilitado"])
+        self.assertTrue(response.data["mostrar_whatsapp_en_notificar"])
+        self.assertTrue(response.data["notificar_documentacion_por_vencer"])
+        self.assertEqual(response.data["canal_recibo_pago_manual"], "NINGUNO")
+        self.assertEqual(response.data["canal_recibo_pago_validado"], "NINGUNO")
+        self.assertEqual(response.data["canal_documentacion_por_vencer"], "MAIL")
+        self.assertEqual(response.data["whatsapp_limite_diario"], 250)
+        self.assertIn("{monto}", response.data["mensaje_respuesta_comprobante"])
+
+    def test_records_channel_changes_with_their_label(self):
+        response = self.save(canal_recibo_pago_manual="WHATSAPP", whatsapp_habilitado=True)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        changes = {change["campo"]: change for change in config_changes()}
+        channel = changes["Recibo de los pagos registrados manualmente"]
+        self.assertEqual((channel["valor_anterior"], channel["valor_nuevo"]), ("No enviar", "WhatsApp"))
+        self.assertEqual(changes["Servicio de WhatsApp habilitado"]["valor_nuevo"], "Sí")
+
+    def test_normalizes_cbu_and_alias(self):
+        response = self.save(club_cbu="0110599-5200000001234 51", club_alias="  Club.Berisso ")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        configuration = ConfiguracionGeneral.load()
+        self.assertEqual(configuration.club_cbu, "0110599520000000123451")
+        self.assertEqual(configuration.club_alias, "club.berisso")
+
+    def test_validations(self):
+        cases = {
+            "club_cbu": "123",
+            "club_alias": "abc",
+            "canal_recordatorio_vencimiento": "SMS",
+            "whatsapp_reserva_critica": 300,
+            "mensaje_respuesta_comprobante": "   ",
+            "dias_notificar_documentacion": 0,
+        }
+        for field, value in cases.items():
+            with self.subTest(field=field):
+                response = self.save(**{field: value})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, str(response.data))

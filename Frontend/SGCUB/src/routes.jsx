@@ -30,15 +30,18 @@ import Usuarios from './pages/Usuarios'
 import ChangePassword from './pages/ChangePassword'
 import { CHANGE_PASSWORD_PATH } from './auth/paths'
 import DocumentacionDashboard from './pages/DocumentacionDashboard'
-import Comunicaciones from './pages/Comunicaciones'
+import NuevoEnvio from './pages/NuevoEnvio'
 import HistorialComunicaciones from './pages/HistorialComunicaciones'
+import WhatsAppPage from './pages/WhatsAppPage'
+import WhatsAppReceiptsPage from './pages/WhatsAppReceiptsPage'
 import NotificacionDetail from './pages/NotificacionDetail'
 import Automatizaciones from './pages/Automatizaciones'
 import RecategorizacionRevision from './pages/RecategorizacionRevision'
 import Configuracion from './pages/Configuracion'
 import Auditoria from './pages/Auditoria'
 import NotFound from './pages/NotFound'
-import { EMAIL_NEW_PATH, EMAIL_PATH } from './components/comunicaciones/emailRoutes'
+import { EMAIL_PATH } from './components/comunicaciones/emailRoutes'
+import { NEW_NOTICE_PATH } from './components/comunicaciones/newNotice'
 import LegacyNotificationRedirect from './components/comunicaciones/LegacyNotificationRedirect'
 
 export const router = createBrowserRouter([
@@ -149,6 +152,10 @@ export const router = createBrowserRouter([
                 path: 'cuotas',
                 element: <Cuotas />,
               },
+              {
+                path: 'comprobantes-whatsapp',
+                element: <WhatsAppReceiptsPage />,
+              },
             ],
           },
           {
@@ -176,12 +183,20 @@ export const router = createBrowserRouter([
             element: <HistorialComunicaciones />,
           },
           {
+            path: 'comunicaciones/nuevo-envio',
+            element: <NuevoEnvio />,
+          },
+          {
             path: 'comunicaciones/email/nuevo',
-            element: <Comunicaciones />,
+            element: <Navigate to={NEW_NOTICE_PATH} replace />,
           },
           {
             path: 'comunicaciones/email/:id',
             element: <NotificacionDetail />,
+          },
+          {
+            path: 'comunicaciones/whatsapp',
+            element: <WhatsAppPage />,
           },
           {
             path: 'comunicaciones',
@@ -193,7 +208,7 @@ export const router = createBrowserRouter([
           },
           {
             path: 'comunicaciones/nuevo',
-            element: <Navigate to={EMAIL_NEW_PATH} replace />,
+            element: <Navigate to={NEW_NOTICE_PATH} replace />,
           },
           {
             path: 'comunicaciones/:id',

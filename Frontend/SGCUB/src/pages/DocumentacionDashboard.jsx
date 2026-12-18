@@ -4,7 +4,7 @@ import { Menu } from '@mantine/core'
 import { createDocumento, downloadPadronDocumentalPdf, updateDocumento } from '../api/documentacion'
 import useDocumentacionPadron from '../hooks/useDocumentacionPadron'
 import useDocumentUploadForm from '../hooks/useDocumentUploadForm'
-import NotifyEmailDialog from '../components/comunicaciones/NotifyEmailDialog'
+import NotifyChannelModal from '../components/comunicaciones/NotifyChannelModal'
 import DocumentAffectedCategories from '../components/documental/DocumentAffectedCategories'
 import DocumentPadronTable from '../components/documental/DocumentPadronTable'
 import DocumentacionUploadModal from '../components/documental/DocumentacionUploadModal'
@@ -150,7 +150,7 @@ export default function DocumentacionDashboard() {
                   ? 'No hay jugadores activos inhabilitados para avisar'
                   : 'Prepara un email para los jugadores activos inhabilitados'}
               >
-                Avisar por email a inhabilitados{disabledPlayers.length > 0 && ` (${disabledPlayers.length})`}
+                Notificar inhabilitados{disabledPlayers.length > 0 && ` (${disabledPlayers.length})`}
               </PrimaryButton>
               <ExportMenu
                 disabled={!resumen || exportableRows.length === 0}
@@ -228,12 +228,21 @@ export default function DocumentacionDashboard() {
       />
 
       {notice && (
-        <NotifyEmailDialog
-          title="Avisar documentación pendiente por email"
-          recipients={notice.recipients}
-          emptyText="No hay jugadores con documentación pendiente."
-          defaultSubject={notice.subject}
-          defaultMessage={notice.body}
+        <NotifyChannelModal
+          title="Avisar documentación pendiente"
+          email={{
+            title: 'Avisar documentación pendiente por email',
+            recipients: notice.recipients,
+            emptyText: 'No hay jugadores con documentación pendiente.',
+            defaultSubject: notice.subject,
+            defaultMessage: notice.body,
+          }}
+          whatsapp={{
+            title: 'Avisar documentación pendiente por WhatsApp',
+            usages: ['DOCUMENTACION_PENDIENTE'],
+            socios: notice.recipients.map((recipient) => recipient.socioId).filter(Boolean),
+            emptyText: 'No hay jugadores con documentación pendiente.',
+          }}
           onClose={() => setNotice(null)}
         />
       )}
