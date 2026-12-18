@@ -37,7 +37,7 @@ def receipt_message(delivery):
     amount = plain_amount(receipt.monto_total)
     number = f"{receipt.numero:08d}"
     text = (
-        f"{notice_intro('notificarte')} que registramos el pago de *{member}* por un total de *${amount}* "
+        f"{notice_intro('notificarte')} que registramos el pago de *{member}* por un total de *${amount}*. "
         f"Te adjuntamos el recibo N°{number}.\nSaludos!"
     )
     return OutgoingMessage(

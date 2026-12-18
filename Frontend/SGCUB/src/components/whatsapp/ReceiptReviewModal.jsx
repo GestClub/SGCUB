@@ -225,13 +225,6 @@ function useSuggestedAmount(socioIds, date) {
   return key && state.key === key ? state.data : null
 }
 
-const suggestionHint = (suggestion) => {
-  const cuotas = suggestion?.cuotas ?? []
-  if (cuotas.length === 0) return ''
-  if (cuotas.length === 1) return `Valor de la cuota de ${formatPeriod(cuotas[0].periodo)} a la fecha de la transferencia.`
-  return 'Suma de la cuota más antigua de cada socio a la fecha de la transferencia.'
-}
-
 function useAllocation(socioIds, amount, date) {
   const key = socioIds.length > 0 && amount ? `${socioIds.join(',')}|${amount}|${date}` : ''
   const [state, setState] = useState({ key: '', data: null, error: '' })
@@ -491,7 +484,7 @@ function ReviewForm({ receipt, onResolved }) {
       <Warnings items={receipt.advertencias} />
       <OperationFields
         amount={shownAmount}
-        amountHint={amountEdited ? '' : suggestionHint(suggestion)}
+        amountHint={amountEdited ? '' : ''}
         onAmountChange={changeAmount}
         date={operationDate}
         maxDate={receipt.fecha_envio}
