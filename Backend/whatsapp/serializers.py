@@ -3,7 +3,7 @@ from rest_framework import serializers
 from comunicaciones.models import EnvioNotificacion
 from comunicaciones.services import full_name
 
-from .inbound import observations_of
+from .inbound import observations_of, sent_on
 from .models import ComprobanteTransferencia, MensajeWhatsApp, PlantillaWhatsApp
 
 
@@ -108,12 +108,14 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
     recibos = serializers.SerializerMethodField()
     observaciones = serializers.SerializerMethodField()
     socios = serializers.SerializerMethodField()
+    fecha_envio = serializers.SerializerMethodField()
 
     class Meta:
         model = ComprobanteTransferencia
         fields = [
             "id",
             "creado_en",
+            "fecha_envio",
             "telefono",
             "nombre_perfil",
             "persona_nombre",
@@ -179,3 +181,6 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
 
     def get_observaciones(self, receipt):
         return observations_of(receipt)
+
+    def get_fecha_envio(self, receipt):
+        return sent_on(receipt.mensaje).isoformat()

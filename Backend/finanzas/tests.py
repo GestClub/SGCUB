@@ -6937,7 +6937,8 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		for response in (self.approve(fecha_operacion="2026-12-11"), self.reject(fecha_operacion="2026-12-11")):
 			self.assertEqual(response.status_code, 400)
 			self.assertEqual(response.data["detail"], "La fecha de operación no puede ser posterior al 10/12/2026, el día en que se envió el comprobante.")
-		self.assertEqual(self.approve(fecha_operacion="2026-12-10", numero_operacion="OP9").status_code, 200)
+		response = self.approve(fecha_operacion="2026-12-10", numero_operacion="OP9")
+		self.assertEqual((response.status_code, response.data["fecha_envio"]), (200, "2026-12-10"))
 		self.assertEqual(self.receipt.pagos.get().observacion, "Transferencia del 10/12/2026 recibida por WhatsApp (operación OP9)")
 
 	def late_fee(self, cuota, number, amount):
