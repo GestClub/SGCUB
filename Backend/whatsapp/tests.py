@@ -1169,6 +1169,37 @@ class InboundReceiptTest(TestCase):
         self.assertEqual((receipt.estado, receipt.advertencias), (EstadoComprobanteTransferencia.RECIBIDO, ["Sin conexión"]))
         self.assertEqual(self.replies(), [])
 
+    def test_operation_date_defaults_to_the_day_the_receipt_was_sent(self):
+        from datetime import date, datetime
+
+        from django.utils import timezone
+
+        from .inbound import process_inbound_message
+        from .receipt_readers import ReceiptReadError
+
+        sent_at = timezone.make_aware(datetime(2026, 12, 6, 23, 30))
+
+        def sent_message():
+            message = self.inbound()
+            MensajeWhatsApp.objects.filter(pk=message.pk).update(creado_en=sent_at)
+            return message
+
+        with override_settings(RECEIPT_READER_PROVIDER="manual"):
+            manual = process_inbound_message(sent_message().pk, client=self.client_api)
+        failing = MagicMock()
+        failing.read.side_effect = ReceiptReadError("Sin conexión")
+        self.client_api.download_media.return_value = (b"second", "image/jpeg")
+        unread = self.process(sent_message(), failing)
+        self.client_api.download_media.return_value = (b"third", "image/jpeg")
+        without_date = self.process(sent_message(), self.reader(operation_number="OP3"))
+        self.client_api.download_media.return_value = (b"fourth", "image/jpeg")
+        with_date = self.process(sent_message(), self.reader(operation_number="OP4", operation_date=date(2026, 12, 5)))
+
+        self.assertEqual(manual.fecha_operacion, date(2026, 12, 6))
+        self.assertEqual(unread.fecha_operacion, date(2026, 12, 6))
+        self.assertEqual(without_date.fecha_operacion, date(2026, 12, 6))
+        self.assertEqual(with_date.fecha_operacion, date(2026, 12, 5))
+
     def test_nothing_happens_when_processing_is_disabled(self):
         enable_whatsapp(procesar_comprobantes_whatsapp=False)
 
