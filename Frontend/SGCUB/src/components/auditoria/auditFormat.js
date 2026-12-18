@@ -17,6 +17,7 @@ export const ACTION_ICONS = {
   ItemAnulado: 'remove_circle',
   CondonacionMora: 'money_off',
   RecargoAplicado: 'schedule',
+  RecargoNoCorresponde: 'event_available',
   CuotaCreada: 'post_add',
   CuotaReprogramada: 'event_repeat',
   CuotaEliminada: 'delete',

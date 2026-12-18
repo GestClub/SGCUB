@@ -60,9 +60,15 @@ function Observations({ items }) {
   )
 }
 
-function OperationFields({ amount, onAmountChange, date, onDateChange, number, onNumberChange, showErrors, disabled }) {
+const dateProblem = (date, maxDate) => {
+  if (!date) return 'Ingresá la fecha.'
+  if (maxDate && date > maxDate) return `No puede ser posterior al ${formatDate(maxDate)}, el día en que se envió el comprobante.`
+  return ''
+}
+
+function OperationFields({ amount, onAmountChange, date, maxDate, onDateChange, number, onNumberChange, showErrors, disabled }) {
   const amountError = showErrors && !amountValue(amount) ? 'Ingresá el monto.' : ''
-  const dateError = showErrors && !date ? 'Ingresá la fecha.' : ''
+  const dateError = showErrors ? dateProblem(date, maxDate) : ''
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <Campo id="comprobante-monto" label="Monto" requerido error={amountError}>
@@ -73,11 +79,13 @@ function OperationFields({ amount, onAmountChange, date, onDateChange, number, o
           id="comprobante-fecha"
           type="date"
           value={date}
+          max={maxDate || undefined}
           onChange={(event) => onDateChange(event.target.value)}
           aria-invalid={Boolean(dateError) || undefined}
           className={claseInput(Boolean(dateError))}
           disabled={disabled}
         />
+        <p className="text-sm text-on-surface-variant">Si se pagó antes del vencimiento, la cuota se salda sin recargos.</p>
       </Campo>
       <Campo id="comprobante-numero" label="N° de operación" opcional>
         <input
@@ -197,16 +205,16 @@ function SocioSelection({ suggestions, searchText, selected, onChange, multiple,
   )
 }
 
-function useAllocation(socioIds, amount) {
-  const key = socioIds.length > 0 && amount ? `${socioIds.join(',')}|${amount}` : ''
+function useAllocation(socioIds, amount, date) {
+  const key = socioIds.length > 0 && amount ? `${socioIds.join(',')}|${amount}|${date}` : ''
   const [state, setState] = useState({ key: '', data: null, error: '' })
 
   useEffect(() => {
     if (!key) return undefined
     let active = true
-    const [ids, value] = key.split('|')
+    const [ids, value, paidOn] = key.split('|')
     const timer = setTimeout(() => {
-      getWhatsAppReceiptAllocation(ids.split(','), value)
+      getWhatsAppReceiptAllocation(ids.split(','), value, paidOn || undefined)
         .then((data) => active && setState({ key, data, error: '' }))
         .catch((requestError) => active && setState({ key, data: null, error: getErrorMessage(requestError, 'No se pudo calcular la imputación.') }))
     }, 300)
@@ -254,6 +262,9 @@ function AllocationPreview({ allocation, multiple }) {
                   <span className="text-on-surface">
                     {formatPeriod(cuota.periodo)}
                     <span className="text-on-surface-variant">{cuota.completa ? ' · completa' : ' · pago parcial'}</span>
+                    {Number(cuota.recargos_quitados) > 0 && (
+                      <span className="text-on-surface-variant"> · sin recargos de {formatAmount(cuota.recargos_quitados)}, pagó en término</span>
+                    )}
                   </span>
                   <span className="tabular-nums text-on-surface-variant">
                     {cuota.completa ? formatAmount(cuota.aplicado) : `${formatAmount(cuota.aplicado)} de ${formatAmount(cuota.pendiente)}`}
@@ -344,7 +355,7 @@ const initialSelection = (suggestions) => {
 
 function ReviewForm({ receipt, onResolved }) {
   const [amount, setAmount] = useState(amountValue(receipt.monto))
-  const [operationDate, setOperationDate] = useState(receipt.fecha_operacion || todayInput())
+  const [operationDate, setOperationDate] = useState(receipt.fecha_operacion || receipt.fecha_envio || todayInput())
   const [operationNumber, setOperationNumber] = useState(receipt.numero_operacion || '')
   const [multiple, setMultiple] = useState(false)
   const [socios, setSocios] = useState(() => initialSelection(receipt.socios_sugeridos))
@@ -355,8 +366,9 @@ function ReviewForm({ receipt, onResolved }) {
   const [error, setError] = useState('')
   const amountText = amountValue(amount)
   const socioIds = useMemo(() => socios.map((socio) => socio.socio_id), [socios])
-  const allocation = useAllocation(socioIds, amountText)
-  const operationReady = Boolean(amountText && operationDate)
+  const validDate = !dateProblem(operationDate, receipt.fecha_envio)
+  const allocation = useAllocation(socioIds, amountText, validDate ? operationDate : '')
+  const operationReady = Boolean(amountText && validDate)
   const operationData = { monto: amountText, fecha_operacion: operationDate, numero_operacion: operationNumber.trim() }
 
   const submit = async (request, fallback) => {
@@ -398,6 +410,7 @@ function ReviewForm({ receipt, onResolved }) {
         amount={amount}
         onAmountChange={setAmount}
         date={operationDate}
+        maxDate={receipt.fecha_envio}
         onDateChange={setOperationDate}
         number={operationNumber}
         onNumberChange={setOperationNumber}
