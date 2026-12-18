@@ -9,6 +9,7 @@ export function whatsAppRecipients({ name, phone, minor = false, contacts = [] }
       name: `${contact.nombre} ${contact.apellido}`.trim(),
       detail: contactDetail(contact),
       phone: contact.telefono,
+      notifies: Boolean(contact.remitente_notificaciones),
       contact,
     }))
   }

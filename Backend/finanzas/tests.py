@@ -6918,7 +6918,12 @@ class WhatsAppReceiptApprovalTest(PagoTestBase):
 		self.assertEqual(self.receipt.estado, EstadoComprobanteTransferencia.APROBADO)
 		self.assertEqual((self.receipt.numero_operacion, self.receipt.fecha_operacion), ("OP10", date(2026, 12, 10)))
 		self.assertEqual(self.agosto.estado_cuota, EstadoCuotaChoices.PAGA)
-		self.assertEqual([item["numero"] for item in response.data["recibos"]], [Comprobante.objects.get(pago=payment).numero])
+		voucher = Comprobante.objects.get(pago=payment)
+		self.assertEqual(
+			[(item["numero"], item["codigo"], item["pago_id"], item["socio_id"]) for item in response.data["recibos"]],
+			[(voucher.numero, f"X {voucher.numero:08d}", payment.pk, self.socio.pk)],
+		)
+		self.assertEqual(response.data["recibos"][0]["socio_detalle"]["socio_id"], self.socio.pk)
 		self.assertTrue(ItemPago.objects.filter(pago=payment, medio_de_pago="Transferencia").exists())
 		self.assertTrue(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.COMPROBANTE_WHATSAPP_APROBADO, entidad_id=self.receipt.pk).exists())
 

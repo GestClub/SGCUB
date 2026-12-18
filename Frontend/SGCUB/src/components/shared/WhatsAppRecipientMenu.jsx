@@ -29,6 +29,12 @@ export default function WhatsAppRecipientMenu({ recipients, onSend, children }) 
             return (
               <Menu.Item key={recipient.key} disabled={!reachable} onClick={() => onSend(recipient)}>
                 <span className="block text-base text-on-surface">{recipient.name}</span>
+                {recipient.notifies && (
+                  <span className="mt-0.5 inline-flex items-center gap-1 text-sm font-semibold text-primary">
+                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">notifications_active</span>
+                    Recibe las notificaciones
+                  </span>
+                )}
                 <span className="block text-sm text-on-surface-variant">
                   {[recipient.detail, reachable ? recipient.phone : 'Sin teléfono cargado'].filter(Boolean).join(' · ')}
                 </span>

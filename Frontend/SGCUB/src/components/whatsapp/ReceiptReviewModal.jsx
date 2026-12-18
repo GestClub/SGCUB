@@ -1,10 +1,12 @@
 import { forwardRef, useEffect, useMemo, useState } from 'react'
 import { Checkbox, Modal, MultiSelect, Select, Text, Textarea } from '@mantine/core'
+import { obtenerComprobantePdfBlob } from '../../api/comprobantes'
 import { approveWhatsAppReceipt, discardWhatsAppReceipt, getWhatsAppReceiptAllocation, rejectWhatsAppReceipt } from '../../api/whatsapp'
 import useClubName from '../../hooks/useClubName'
 import { openWhatsAppChat } from '../../utils/whatsapp'
-import ComprobanteDetailModal from '../finanzas/ComprobanteDetailModal'
-import { WhatsAppIcon } from '../finanzas/WhatsAppComprobanteButton'
+import ViewHistoryButton from '../auditoria/ViewHistoryButton'
+import ViewFinancesButton from '../finanzas/ViewFinancesButton'
+import WhatsAppComprobanteButton, { WhatsAppIcon } from '../finanzas/WhatsAppComprobanteButton'
 import { AmountInput, SECONDARY_BUTTON_CLASS, SUBMIT_BUTTON_CLASS } from '../finanzas/formParts'
 import SocioPicker from '../finanzas/SocioPicker'
 import { formatAmount, formatDate, formatReceiptPhone, getErrorMessage } from '../personas/format'
@@ -284,7 +286,54 @@ function AllocationPreview({ allocation, multiple }) {
   )
 }
 
-function ResolvedSummary({ receipt, onShowVoucher }) {
+function ViewVoucherButton({ voucherId }) {
+  const [opening, setOpening] = useState(false)
+  const [error, setError] = useState('')
+
+  const open = async () => {
+    const tab = window.open('', '_blank')
+    setOpening(true)
+    setError('')
+    try {
+      const url = URL.createObjectURL(await obtenerComprobantePdfBlob(voucherId))
+      if (tab) tab.location.href = url
+      else window.open(url, '_blank')
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch {
+      tab?.close()
+      setError('No se pudo abrir el recibo.')
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      <button type="button" onClick={open} disabled={opening} className={SECONDARY_BUTTON_CLASS}>
+        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">picture_as_pdf</span>
+        {opening ? 'Abriendo...' : 'Ver recibo'}
+      </button>
+      {error && <p className="text-sm text-error" role="alert">{error}</p>}
+    </div>
+  )
+}
+
+const approvedVouchers = (receipt) => (receipt.estado === 'APROBADO' ? receipt.recibos || [] : [])
+
+function SendVoucherButton({ voucher, clubName, variant }) {
+  return (
+    <WhatsAppComprobanteButton
+      socio={voucher.socio_detalle}
+      comprobanteId={voucher.id}
+      comprobanteCodigo={voucher.codigo}
+      montoTotal={voucher.monto}
+      clubNombre={clubName}
+      variant={variant}
+    />
+  )
+}
+
+function ResolvedSummary({ receipt, clubName, onClose }) {
   const vouchers = receipt.recibos || []
   if (receipt.estado === 'NO_ES_COMPROBANTE') {
     return (
@@ -308,15 +357,17 @@ function ResolvedSummary({ receipt, onShowVoucher }) {
       {vouchers.length > 0 && (
         <ul className="flex flex-col divide-y divide-outline-variant/20 rounded-lg border border-outline-variant/30">
           {vouchers.map((voucher) => (
-            <li key={voucher.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <li key={voucher.id} className="flex flex-col gap-3 px-3 py-3">
               <span className="flex flex-col">
                 <span className="text-on-surface">Recibo N° <strong>{voucherNumber(voucher.numero)}</strong></span>
                 <span className="text-sm text-on-surface-variant">{voucher.socio} · {formatAmount(voucher.monto)}</span>
               </span>
-              <button type="button" onClick={() => onShowVoucher(voucher.id)} className={SECONDARY_BUTTON_CLASS}>
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">receipt</span>
-                Ver recibo
-              </button>
+              <div className="flex flex-wrap items-start gap-2">
+                <ViewVoucherButton voucherId={voucher.id} />
+                <ViewFinancesButton socio={{ socio_id: voucher.socio_id }} onNavigate={onClose} />
+                <ViewHistoryButton entidad={{ tipo: 'Pago', id: voucher.pago_id, etiqueta: voucher.codigo }} />
+                {vouchers.length > 1 && <SendVoucherButton voucher={voucher} clubName={clubName} variant="secondary" />}
+              </div>
             </li>
           ))}
         </ul>
@@ -498,14 +549,13 @@ function ReviewForm({ receipt, onResolved }) {
 
 export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, onResolved }) {
   const [receipt, setReceipt] = useState(initialReceipt)
-  const [voucherId, setVoucherId] = useState(null)
   const clubName = useClubName()
+  const vouchers = approvedVouchers(receipt)
   const sender = useMemo(() => [senderName(receipt), receipt.telefono && formatReceiptPhone(`+${receipt.telefono}`)].filter(Boolean).join(' · '), [receipt])
 
   const resolved = (updated) => {
     setReceipt(updated)
     onResolved(updated)
-    if (updated.recibos?.length === 1) setVoucherId(updated.recibos[0].id)
   }
 
   return (
@@ -530,19 +580,17 @@ export default function ReceiptReviewModal({ receipt: initialReceipt, onClose, o
                   <p className="text-sm text-on-surface-variant">Contacto no registrado en la base de datos</p>
                 )}
               </div>
-              <ConversationButton phone={receipt.telefono} clubName={clubName} />
+              {vouchers.length === 1 && <SendVoucherButton voucher={vouchers[0]} clubName={clubName} />}
+              {vouchers.length === 0 && <ConversationButton phone={receipt.telefono} clubName={clubName} />}
             </div>
             {isPending(receipt) ? (
               <ReviewForm receipt={receipt} onResolved={resolved} />
             ) : (
-              <ResolvedSummary receipt={receipt} onShowVoucher={setVoucherId} />
+              <ResolvedSummary receipt={receipt} clubName={clubName} onClose={onClose} />
             )}
           </div>
         </div>
       </Modal>
-      {voucherId && (
-        <ComprobanteDetailModal comprobanteId={voucherId} opened onClose={() => setVoucherId(null)} readOnly zIndex={300} />
-      )}
     </>
   )
 }
