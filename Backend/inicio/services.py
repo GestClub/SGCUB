@@ -15,7 +15,7 @@ from documental.services import (
     PROFILES,
     VENCIDO,
     VIGENTE,
-    build_padron_documental,
+    documentation_overview,
 )
 from finanzas.financial_summary import month_income
 from finanzas.generators import PERIOD_FORMAT
@@ -87,13 +87,12 @@ def backup_status(now):
 
 
 def documentation_status():
-    personas = build_padron_documental()["personas"]
     profiles = {perfil: {"total": 0, "up_to_date": 0} for perfil in PROFILES}
     documents = Counter()
-    for persona in personas:
-        profiles[persona["perfil"]]["total"] += 1
-        profiles[persona["perfil"]]["up_to_date"] += int(persona["habilitado"])
-        documents.update(documento["estado"] for documento in persona["documentos"])
+    for profile in documentation_overview():
+        profiles[profile["perfil"]]["total"] += 1
+        profiles[profile["perfil"]]["up_to_date"] += int(profile["habilitado"])
+        documents.update(profile["estados"])
     return {
         "players": profiles[PERFIL_JUGADOR],
         "teachers": profiles[PERFIL_DOCENTE],
