@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { searchPersonasByDniPrefix } from '../api/personas'
+import { getPersona, searchPersonasByDniPrefix } from '../api/personas'
 import useRemoteSearch from './useRemoteSearch'
 
 const MIN_DIGITOS_BUSQUEDA = 5
@@ -17,6 +17,7 @@ export const campoBloqueadoPorSocio = (datosSocio, campo) => Boolean(datosSocio)
 function usePersonaSearchDNI({ habilitada }) {
   const [dni, setDni] = useState('')
   const [abiertas, setAbiertas] = useState(false)
+  const [cargandoPersona, setCargandoPersona] = useState(false)
   const { isSearching, results } = useRemoteSearch(dni, searchPersonasByDniPrefix, {
     minLength: MIN_DIGITOS_BUSQUEDA,
     enabled: habilitada,
@@ -29,7 +30,25 @@ function usePersonaSearchDNI({ habilitada }) {
 
   const limpiar = useCallback(() => setDni(''), [])
 
-  return { coincidencias: results, buscando: isSearching, abiertas, setAbiertas, buscar, limpiar }
+  const seleccionar = useCallback(async (resultado) => {
+    setAbiertas(false)
+    setCargandoPersona(true)
+    try {
+      return await getPersona(resultado.persona_id)
+    } finally {
+      setCargandoPersona(false)
+    }
+  }, [])
+
+  return {
+    coincidencias: results,
+    buscando: isSearching || cargandoPersona,
+    abiertas,
+    setAbiertas,
+    buscar,
+    limpiar,
+    seleccionar,
+  }
 }
 
 export default usePersonaSearchDNI

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Modal, Text } from '@mantine/core'
-import { searchPersonasByDniPrefix } from '../../api/personas'
+import { getPersona, searchPersonasByDniPrefix } from '../../api/personas'
 import useBarrios from '../../hooks/useBarrios'
 import useRemoteSearch from '../../hooks/useRemoteSearch'
 import { TEXT_BUTTON_CLASS } from '../shared/textButton'
@@ -103,7 +103,8 @@ export default function ContactModal({
   const [form, setForm] = useState(() => (editando ? contactoAFormulario(contact, domicilioTitular) : contactoVacio))
   const [saving, setSaving] = useState(false)
   const [personaSeleccionada, setPersonaSeleccionada] = useState(editando ? contact.persona ?? null : null)
-  const { isSearching: searching, results: personaResults } = useRemoteSearch(form.dni, searchPersonasByDniPrefix, {
+  const [cargandoPersona, setCargandoPersona] = useState(false)
+  const { isSearching, results: personaResults } = useRemoteSearch(form.dni, searchPersonasByDniPrefix, {
     minLength: MIN_DIGITOS_BUSQUEDA,
     enabled: !personaSeleccionada,
   })
@@ -152,7 +153,21 @@ export default function ContactModal({
     }))
   }
 
-  const seleccionarPersona = (persona) => {
+  const searching = isSearching || cargandoPersona
+
+  const seleccionarPersona = async (resultado) => {
+    setCargandoPersona(true)
+    let persona
+    try {
+      persona = await getPersona(resultado.persona_id)
+    } catch (requestError) {
+      console.error('Error al cargar la persona:', requestError)
+      setError('No se pudieron cargar los datos de la persona. Probá de nuevo.')
+      return
+    } finally {
+      setCargandoPersona(false)
+    }
+    setError('')
     setPersonaSeleccionada(persona)
     setEditandoIdentidad(false)
     setFieldErrors({})

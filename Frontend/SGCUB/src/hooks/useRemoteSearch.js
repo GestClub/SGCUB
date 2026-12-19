@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-export const SEARCH_DELAY_MS = 300
+export const SEARCH_DELAY_MS = 200
 
 const EMPTY_RESULTS = []
 const CACHE_LIMIT = 50
