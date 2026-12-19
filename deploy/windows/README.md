@@ -312,4 +312,4 @@ Al tocar **Finalizar carga**, el backend registra en el Programador de tareas la
 
 Requisitos: los servicios tienen que correr con la cuenta LocalSystem (lo que NSSM usa por defecto) para poder crear la tarea, y debe existir `C:\tools\`.
 
-En la misma pantalla, **Registros del sistema** muestra con la misma clave las últimas líneas de `errores.log`, `errores_qcluster.log`, `C:\tools\update_sgcub.log` y del archivo de arranque del frontend local dentro de `C:\sgcub\Frontend\SGCUB\dist\`.
+En la misma pantalla, **Registros del sistema** muestra con la misma clave las últimas líneas de `errores.log`, `errores_qcluster.log`, `C:\tools\update_sgcub.log` y la fecha de actualización de `C:\sgcub\Frontend\SGCUB\dist\index.html`, para saber si se compiló el frontend local.

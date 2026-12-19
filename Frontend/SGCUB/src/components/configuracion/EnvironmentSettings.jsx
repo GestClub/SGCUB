@@ -186,7 +186,18 @@ function AddKeysSection({ access }) {
   )
 }
 
+function BuildDate({ log }) {
+  if (!log.exists) return <p className="text-base text-on-surface-variant">No se encontró el frontend local.</p>
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-base text-on-surface">Actualizado el {formatDateTime(log.modified_at)}</p>
+      <p className="break-all font-mono text-sm text-on-surface-variant">{log.path}</p>
+    </div>
+  )
+}
+
 function LogViewer({ log }) {
+  if (log.date_only) return <BuildDate log={log} />
   if (!log.exists || log.lines.length === 0) {
     return <p className="text-base text-on-surface-variant">Todavía no hay registros.</p>
   }

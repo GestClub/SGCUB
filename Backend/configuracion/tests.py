@@ -42,7 +42,7 @@ from usuarios.testing import authorizer_id
 from padron.models import Categoria, Jugador, Localidad, Persona, Socio
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from .environment import ACCESS_KEY_HASH, FRONTEND_STARTUP_FILENAME, log_sources
+from .environment import ACCESS_KEY_HASH, log_sources
 from .backup import BACKUP_SUBFOLDER, BACKUP_TASK, BackupError, pg_dump_command, pg_restore_command, psql_command
 from .models import ConfiguracionGeneral, EjecucionBackup
 from .services import change_fields, configuration_events
@@ -1011,14 +1011,14 @@ class SystemLogsTests(EnvironmentVariablesTestCase):
         super().setUp()
         self.folder = self.env_file.parent
         self.sources = {
-            "frontend": self.folder / "frontend.txt",
+            "frontend": self.folder / "index.html",
             "backend": self.folder / "errores.log",
             "qcluster": self.folder / "errores_qcluster.log",
             "actualizacion": self.folder / "update_sgcub.log",
         }
         patcher = mock.patch(
             "configuracion.environment.log_sources",
-            lambda: [(key, key.title(), path) for key, path in self.sources.items()],
+            lambda: [(key, key.title(), path, key != "frontend") for key, path in self.sources.items()],
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -1047,13 +1047,23 @@ class SystemLogsTests(EnvironmentVariablesTestCase):
         self.assertEqual((entry["exists"], entry["lines"], entry["modified_at"]), (False, [], None))
 
     def test_reads_files_written_by_powershell(self):
-        self.sources["frontend"].write_bytes("Compilación lista\r\n".encode("utf-16"))
+        self.sources["backend"].write_bytes("Compilación lista\r\n".encode("utf-16"))
         self.sources["actualizacion"].write_bytes("Actualización completada.\r\n".encode("cp1252"))
 
         logs = self.by_key(self.logs())
 
-        self.assertEqual(logs["frontend"]["lines"], ["Compilación lista"])
+        self.assertEqual(logs["backend"]["lines"], ["Compilación lista"])
         self.assertEqual(logs["actualizacion"]["lines"], ["Actualización completada."])
+
+    def test_local_frontend_only_reports_when_it_was_built(self):
+        self.sources["frontend"].write_text("<!doctype html><script src=secreto.js></script>", encoding="utf-8")
+
+        frontend = self.by_key(self.logs())["frontend"]
+
+        self.assertTrue(frontend["date_only"])
+        self.assertTrue(frontend["exists"])
+        self.assertEqual(frontend["lines"], [])
+        self.assertIsNotNone(frontend["modified_at"])
 
     def test_large_files_only_read_the_end(self):
         with mock.patch("configuracion.environment.MAX_LOG_BYTES", 20):
@@ -1073,9 +1083,8 @@ class SystemLogsTests(EnvironmentVariablesTestCase):
 
 
 class LogSourcesTests(SimpleTestCase):
-    def test_frontend_file_is_inside_the_local_dist_folder(self):
-        sources = {key: path for key, _, path in log_sources()}
+    def test_local_frontend_is_the_dist_index(self):
+        sources = {key: path for key, _, path, _ in log_sources()}
 
-        self.assertEqual(sources["frontend"].name, FRONTEND_STARTUP_FILENAME)
-        self.assertEqual(sources["frontend"].parent, Path(settings.BASE_DIR).parent / "Frontend" / "SGCUB" / "dist")
+        self.assertEqual(sources["frontend"], Path(settings.BASE_DIR).parent / "Frontend" / "SGCUB" / "dist" / "index.html")
         self.assertEqual(sources["actualizacion"], Path(settings.UPDATE_LOG_FILE))

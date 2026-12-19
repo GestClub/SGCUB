@@ -25,7 +25,6 @@ IS_WINDOWS = os.name == "nt"
 RESTART_TASK_NAME = "SGCUB-reiniciar-servicios"
 SCHTASKS_TIMEOUT_SECONDS = 30
 PROCESS_STARTED_AT = timezone.now()
-FRONTEND_STARTUP_FILENAME = "PEGARNOMBREAQUI.txt"
 MAX_LOG_LINES = 200
 MAX_LOG_BYTES = 512 * 1024
 
@@ -150,10 +149,10 @@ def log_sources():
     log_dir = Path(getattr(settings, "LOG_DIR", Path(settings.BASE_DIR) / "logs"))
     frontend_dist = Path(settings.BASE_DIR).parent / "Frontend" / "SGCUB" / "dist"
     return [
-        ("frontend", "Frontend local", frontend_dist / FRONTEND_STARTUP_FILENAME),
-        ("backend", "Errores del backend", log_dir / "errores.log"),
-        ("qcluster", "Errores del qcluster", log_dir / "errores_qcluster.log"),
-        ("actualizacion", "Actualización nocturna", Path(settings.UPDATE_LOG_FILE)),
+        ("frontend", "Frontend local", frontend_dist / "index.html", False),
+        ("backend", "Errores del backend", log_dir / "errores.log", True),
+        ("qcluster", "Errores del qcluster", log_dir / "errores_qcluster.log", True),
+        ("actualizacion", "Actualización nocturna", Path(settings.UPDATE_LOG_FILE), True),
     ]
 
 
@@ -181,11 +180,19 @@ def read_last_lines(path):
 
 def system_logs():
     logs = []
-    for key, title, path in log_sources():
-        entry = {"key": key, "title": title, "path": str(path), "exists": False, "lines": [], "modified_at": None}
+    for key, title, path, show_lines in log_sources():
+        entry = {
+            "key": key,
+            "title": title,
+            "path": str(path),
+            "date_only": not show_lines,
+            "exists": False,
+            "lines": [],
+            "modified_at": None,
+        }
         try:
             modified_at = datetime.fromtimestamp(path.stat().st_mtime, tz=dt_timezone.utc)
-            entry.update(exists=True, lines=read_last_lines(path), modified_at=modified_at)
+            entry.update(exists=True, lines=read_last_lines(path) if show_lines else [], modified_at=modified_at)
         except OSError:
             pass
         logs.append(entry)
