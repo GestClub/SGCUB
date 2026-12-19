@@ -10,16 +10,19 @@ from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import PBKDF2PasswordHasher
 from django.core import mail
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django_q.models import Schedule
 from rest_framework.test import APITestCase
 
+from auditoria.models import AccionAuditoriaChoices, EventoAuditoria
 from comunicaciones.services import build_email_message
 from documental.models import TipoDocumento
 from finanzas.delinquency import delinquency_report
@@ -39,6 +42,7 @@ from usuarios.testing import authorizer_id
 from padron.models import Categoria, Jugador, Localidad, Persona, Socio
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from .environment import ACCESS_KEY_HASH
 from .backup import BACKUP_SUBFOLDER, BACKUP_TASK, BackupError, pg_dump_command, pg_restore_command, psql_command
 from .models import ConfiguracionGeneral, EjecucionBackup
 from .services import change_fields, configuration_events
@@ -780,3 +784,146 @@ class WhatsAppConfigurationTests(APITestCase):
                 response = self.save(**{field: value})
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(field, str(response.data))
+
+
+ACCESS_KEY = "3242232030"
+
+
+class AccessKeyHashTests(SimpleTestCase):
+    def test_real_hash_matches_access_key(self):
+        self.assertTrue(PBKDF2PasswordHasher().verify(ACCESS_KEY, ACCESS_KEY_HASH))
+        self.assertFalse(PBKDF2PasswordHasher().verify("0000000000", ACCESS_KEY_HASH))
+
+
+class EnvironmentVariablesTestCase(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.env_file = Path(folder.name) / ".env"
+        self.env_file.write_text("# Base de datos\nDB_NAME=sgcub\nDB_PASSWORD=secreta\n", encoding="utf-8")
+        settings_override = override_settings(ENV_FILE=self.env_file)
+        settings_override.enable()
+        self.addCleanup(settings_override.disable)
+        hash_patch = mock.patch(
+            "configuracion.environment.ACCESS_KEY_HASH", PBKDF2PasswordHasher().encode(ACCESS_KEY, "salt", iterations=1),
+        )
+        hash_patch.start()
+        self.addCleanup(hash_patch.stop)
+        self.admin = get_user_model().objects.create_user(username="admin", is_superuser=True)
+        self.client.force_authenticate(user=self.admin)
+
+
+class EnvironmentVariablesTests(EnvironmentVariablesTestCase):
+    def save(self, name, value, key=ACCESS_KEY):
+        return self.client.post(reverse("configuracion-claves"), {"clave": key, "nombre": name, "valor": value}, format="json")
+
+    def test_verify_accepts_the_key_and_rejects_others(self):
+        url = reverse("configuracion-claves-verificar")
+
+        self.assertEqual(self.client.post(url, {"clave": ACCESS_KEY}, format="json").status_code, 204)
+        response = self.client.post(url, {"clave": "1234"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("clave", response.data)
+
+    def test_adds_a_new_variable_at_the_end(self):
+        response = self.save("WHATSAPP_ACCESS_TOKEN", "abc=123 def")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data, {"detail": "Guardado."})
+        self.assertEqual(
+            self.env_file.read_text(encoding="utf-8"),
+            "# Base de datos\nDB_NAME=sgcub\nDB_PASSWORD=secreta\nWHATSAPP_ACCESS_TOKEN=abc=123 def\n",
+        )
+
+    def test_replaces_an_existing_variable_in_place(self):
+        response = self.save("DB_NAME", "otra")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.env_file.read_text(encoding="utf-8"), "# Base de datos\nDB_NAME=otra\nDB_PASSWORD=secreta\n")
+
+    def test_keeps_windows_line_endings_and_removes_duplicates(self):
+        self.env_file.write_bytes(b"DB_NAME=a\r\n#DB_NAME=comentada\r\nDB_NAME=b\r\n")
+
+        self.save("DB_NAME", "c")
+
+        self.assertEqual(self.env_file.read_bytes(), b"DB_NAME=c\r\n#DB_NAME=comentada\r\n")
+
+    def test_creates_the_file_if_missing(self):
+        self.env_file.unlink()
+
+        self.save("DEBUG", "False")
+
+        self.assertEqual(self.env_file.read_text(encoding="utf-8"), "DEBUG=False\n")
+
+    def test_never_returns_values(self):
+        response = self.save("DB_PASSWORD", "nueva")
+
+        self.assertNotIn("secreta", str(response.data))
+        self.assertNotIn("nueva", str(response.data))
+
+    def test_records_only_the_variable_name(self):
+        self.save("DB_PASSWORD", "nueva")
+
+        event = EventoAuditoria.objects.get(accion=AccionAuditoriaChoices.VARIABLE_ENTORNO_GUARDADA)
+        self.assertEqual(event.usuario, self.admin)
+        self.assertEqual(event.descripcion, "Variable de entorno DB_PASSWORD reemplazada")
+        self.assertNotIn("nueva", json.dumps([event.descripcion, event.detalle, event.cambios]))
+        self.assertEqual(config_changes(), [])
+
+    def test_wrong_key_does_not_write(self):
+        response = self.save("DB_NAME", "otra", key="1111111111")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("DB_NAME=sgcub", self.env_file.read_text(encoding="utf-8"))
+
+    def test_locks_after_five_wrong_keys(self):
+        for _ in range(5):
+            self.assertEqual(self.save("DB_NAME", "otra", key="1111111111").status_code, 400)
+
+        response = self.save("DB_NAME", "otra")
+
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("DB_NAME=sgcub", self.env_file.read_text(encoding="utf-8"))
+
+    def test_correct_key_resets_the_failures(self):
+        for _ in range(4):
+            self.save("DB_NAME", "otra", key="1111111111")
+        self.save("DB_NAME", "otra")
+        for _ in range(4):
+            self.save("DB_NAME", "otra", key="1111111111")
+
+        self.assertEqual(self.save("DB_NAME", "final").status_code, 200)
+
+    def test_only_superusers(self):
+        self.client.force_authenticate(user=get_user_model().objects.create_user(username="operador", is_staff=True))
+
+        response = self.save("DB_NAME", "otra")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("DB_NAME=sgcub", self.env_file.read_text(encoding="utf-8"))
+
+    def test_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+
+        self.assertEqual(self.save("DB_NAME", "otra").status_code, 401)
+
+    def test_validations(self):
+        cases = [
+            ("", "x", "nombre"),
+            ("db_name", "x", "nombre"),
+            ("1DB", "x", "nombre"),
+            ("DB NAME", "x", "nombre"),
+            ("DB_NAME", "", "valor"),
+            ("DB_NAME", "   ", "valor"),
+            ("DB_NAME", "a\nDEBUG=True", "valor"),
+            ("DB_NAME", "a\rb", "valor"),
+            ("DB_NAME", "x" * 4001, "valor"),
+        ]
+        for name, value, field in cases:
+            with self.subTest(name=name, value=value):
+                response = self.save(name, value)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.data)
+        self.assertEqual(self.env_file.read_text(encoding="utf-8"), "# Base de datos\nDB_NAME=sgcub\nDB_PASSWORD=secreta\n")

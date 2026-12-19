@@ -1,6 +1,15 @@
 from django.urls import path
 
-from .views import backup_restore, backup_run, backup_status, configuracion_general, guardar_configuracion, historial_configuracion
+from .views import (
+    backup_restore,
+    backup_run,
+    backup_status,
+    configuracion_general,
+    environment_save,
+    environment_verify,
+    guardar_configuracion,
+    historial_configuracion,
+)
 
 urlpatterns = [
     path("", configuracion_general, name="configuracion-general"),
@@ -9,4 +18,6 @@ urlpatterns = [
     path("backup/", backup_status, name="configuracion-backup"),
     path("backup/ejecutar/", backup_run, name="configuracion-backup-ejecutar"),
     path("backup/restaurar/", backup_restore, name="configuracion-backup-restaurar"),
+    path("claves/", environment_save, name="configuracion-claves"),
+    path("claves/verificar/", environment_verify, name="configuracion-claves-verificar"),
 ]

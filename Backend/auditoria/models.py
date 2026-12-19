@@ -56,6 +56,8 @@ class AccionAuditoriaChoices(models.TextChoices):
     COMPROBANTE_WHATSAPP_APROBADO = "ComprobanteWhatsAppAprobado", "Comprobante de WhatsApp aprobado"
     COMPROBANTE_WHATSAPP_RECHAZADO = "ComprobanteWhatsAppRechazado", "Comprobante de WhatsApp rechazado"
     COMPROBANTE_WHATSAPP_DESCARTADO = "ComprobanteWhatsAppDescartado", "Archivo de WhatsApp descartado: no es un comprobante"
+    VARIABLE_ENTORNO_GUARDADA = "VariableEntornoGuardada", "Variable de entorno guardada"
+    SERVICIOS_REINICIADOS = "ServiciosReiniciados", "Reinicio de servicios pedido"
 
 
 class EntidadAuditoriaChoices(models.TextChoices):
