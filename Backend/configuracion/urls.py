@@ -6,6 +6,7 @@ from .views import (
     backup_status,
     configuracion_general,
     environment_finish,
+    environment_logs,
     environment_save,
     environment_status,
     environment_verify,
@@ -24,4 +25,5 @@ urlpatterns = [
     path("claves/verificar/", environment_verify, name="configuracion-claves-verificar"),
     path("claves/finalizar/", environment_finish, name="configuracion-claves-finalizar"),
     path("claves/estado/", environment_status, name="configuracion-claves-estado"),
+    path("registros/", environment_logs, name="configuracion-registros"),
 ]

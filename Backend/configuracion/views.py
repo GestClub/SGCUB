@@ -33,6 +33,7 @@ from .environment import (
     RestartUnavailable,
     save_variable,
     schedule_restart,
+    system_logs,
     validate_variable,
     verify_access_key,
 )
@@ -255,6 +256,12 @@ def environment_status(request):
     if not request.user.is_superuser:
         return Response({"detail": "No tenés permiso para esta acción."}, status=status.HTTP_403_FORBIDDEN)
     return Response({"started_at": PROCESS_STARTED_AT})
+
+
+@extend_schema(tags=["Configuracion"], summary="Registros del sistema")
+@api_view(["POST"])
+def environment_logs(request):
+    return check_environment_access(request) or Response({"logs": system_logs()})
 
 
 @extend_schema(tags=["Configuracion"], summary="Restaurar un backup")

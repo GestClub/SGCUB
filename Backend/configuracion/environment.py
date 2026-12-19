@@ -1,8 +1,11 @@
+import codecs
 import logging
 import os
 import re
 import subprocess
 import threading
+from datetime import datetime
+from datetime import timezone as dt_timezone
 from pathlib import Path
 
 from django.conf import settings
@@ -22,6 +25,9 @@ IS_WINDOWS = os.name == "nt"
 RESTART_TASK_NAME = "SGCUB-reiniciar-servicios"
 SCHTASKS_TIMEOUT_SECONDS = 30
 PROCESS_STARTED_AT = timezone.now()
+FRONTEND_STARTUP_FILENAME = "PEGARNOMBREAQUI.txt"
+MAX_LOG_LINES = 200
+MAX_LOG_BYTES = 512 * 1024
 
 _write_lock = threading.Lock()
 
@@ -138,3 +144,49 @@ def schedule_restart():
     except (OSError, subprocess.SubprocessError) as error:
         logger.error("No se pudo programar el reinicio de los servicios: %s %s", error, getattr(error, "stderr", "") or "")
         raise RestartUnavailable("No se pudo programar el reinicio de los servicios.") from error
+
+
+def log_sources():
+    log_dir = Path(getattr(settings, "LOG_DIR", Path(settings.BASE_DIR) / "logs"))
+    frontend_dist = Path(settings.BASE_DIR).parent / "Frontend" / "SGCUB" / "dist"
+    return [
+        ("frontend", "Frontend local", frontend_dist / FRONTEND_STARTUP_FILENAME),
+        ("backend", "Errores del backend", log_dir / "errores.log"),
+        ("qcluster", "Errores del qcluster", log_dir / "errores_qcluster.log"),
+        ("actualizacion", "Actualización nocturna", Path(settings.UPDATE_LOG_FILE)),
+    ]
+
+
+def decode_log(data):
+    for bom, encoding in ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16")):
+        if data.startswith(bom):
+            return data.decode(encoding, errors="replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
+def read_last_lines(path):
+    size = path.stat().st_size
+    with open(path, "rb") as log_file:
+        if size > MAX_LOG_BYTES:
+            log_file.seek(size - MAX_LOG_BYTES)
+        data = log_file.read()
+    lines = decode_log(data).splitlines()
+    if size > MAX_LOG_BYTES:
+        lines = lines[1:]
+    return lines[-MAX_LOG_LINES:]
+
+
+def system_logs():
+    logs = []
+    for key, title, path in log_sources():
+        entry = {"key": key, "title": title, "path": str(path), "exists": False, "lines": [], "modified_at": None}
+        try:
+            modified_at = datetime.fromtimestamp(path.stat().st_mtime, tz=dt_timezone.utc)
+            entry.update(exists=True, lines=read_last_lines(path), modified_at=modified_at)
+        except OSError:
+            pass
+        logs.append(entry)
+    return logs
