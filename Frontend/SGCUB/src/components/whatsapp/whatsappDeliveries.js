@@ -1,3 +1,5 @@
+import { matchesSearch } from '../shared/search'
+
 const MESSAGE_BADGES = {
   PENDIENTE: { label: 'Aceptado por Meta', tono: 'info', icon: 'cloud_done' },
   ACEPTADO: { label: 'Aceptado por Meta', tono: 'info', icon: 'cloud_done' },
@@ -52,5 +54,7 @@ export const formatDateTime = (iso) => {
   return date.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-export const matchesDelivery = (envio, query) => [envio.socio_nombre, envio.destinatario, envio.telefono, envio.notificacion_titulo, envio.plantilla]
-  .some((value) => (value || '').toLowerCase().includes(query))
+export const matchesDelivery = (envio, query) => matchesSearch(
+  query,
+  [envio.socio_nombre, envio.destinatario, envio.telefono, envio.notificacion_titulo, envio.plantilla],
+)
