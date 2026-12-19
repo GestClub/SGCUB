@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Modal, Text } from '@mantine/core'
 import { ejecutarBackup, getEstadoBackup, restaurarBackup } from '../../api/configuracion'
+import { useAuth } from '../../auth/useAuth'
 import { formatCount, formatDateTime } from '../cuota/cuotaPeriod'
 import { getErrorMessage } from '../personas/format'
 import { formatFileSize } from '../shared/fileSize'
 import { TONOS_BADGE } from '../shared/statusTones'
 import { BUTTON_CLASSES, SMALL_BUTTON_CLASSES, compactInputClass } from './settingsForm'
+import EnvironmentSettings from './EnvironmentSettings'
 import { CompactField, Notice, SettingsSection } from './settingsParts'
 
 const POLL_INTERVAL_MS = 3000
@@ -324,6 +326,7 @@ function RestoreBackupSection({ status, setStatus }) {
 }
 
 export default function BackupSettings({ config }) {
+  const { user } = useAuth()
   const savedFolder = config.general?.ruta_backup ?? ''
   const [status, setStatus] = useState(null)
   const [loadError, setLoadError] = useState('')
@@ -359,6 +362,7 @@ export default function BackupSettings({ config }) {
         setStatus={setStatus}
       />
       <RestoreBackupSection status={status} setStatus={setStatus} />
+      {user?.is_superuser && <EnvironmentSettings />}
     </div>
   )
 }
