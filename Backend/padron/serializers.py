@@ -1198,6 +1198,12 @@ class DocenteTableSerializer(serializers.ModelSerializer):
         return data
 
 
+class DocenteOpcionSerializer(DocenteTableSerializer):
+    class Meta(DocenteTableSerializer.Meta):
+        fields = ["docente_id", "legajo", "persona_detalle", "estado_nombre"]
+        read_only_fields = fields
+
+
 class DocenteSerializer(serializers.ModelSerializer):
     persona = serializers.PrimaryKeyRelatedField(queryset=Persona.objects.all())
     persona_detalle = PersonaSerializer(source="persona", read_only=True)

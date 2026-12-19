@@ -160,7 +160,7 @@ function DocenteForm() {
   const editando = Boolean(id)
   const navigate = useNavigate()
 
-  const { docentes } = useDocentes()
+  const { docentes } = useDocentes({ view: OPTIONS_VIEW })
   const { socios } = useSocio({ view: OPTIONS_VIEW })
   const { categorias } = useCategorias()
   const { generos } = useGeneros()

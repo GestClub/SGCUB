@@ -482,6 +482,14 @@ class PadronViewTests(APITestCase):
         self.assertFalse(fila["es_jugador"])
         self.assertTrue(next(item for item in response.data if item["socio_id"] != socio.socio_id)["es_jugador"])
 
+    def test_docente_get_list_vista_opciones_devuelve_solo_datos_para_elegir(self):
+        docente = self.crear_docente_orm()
+        response = self.client.get("/api/padron/docente/?vista=opciones", format="json")
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        fila = next(item for item in response.data if item["docente_id"] == docente.docente_id)
+        self.assertEqual({"docente_id", "legajo", "persona_detalle", "estado_nombre", "asignaciones"}, set(fila))
+        self.assertEqual(docente.persona.dni, fila["persona_detalle"]["dni"])
+
     def test_socio_get_list_rechaza_vista_desconocida(self):
         response = self.client.get("/api/padron/socio/?vista=completa", format="json")
         self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)

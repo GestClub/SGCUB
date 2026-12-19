@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { OPTIONS_VIEW } from '../api/listView'
 import { useParams } from 'react-router-dom'
 import { getCategoria } from '../api/categorias'
 import { deleteDocenteCategoria, docenteCategoriaByCategoria } from '../api/docenteCategoria'
@@ -33,7 +34,7 @@ const ErrorAlert = ({ message }) => (
 
 function CategoriaDetail() {
   const { id } = useParams()
-  const { docentes, editarDocente, recargarDocentes } = useDocentes()
+  const { docentes, editarDocente, recargarDocentes } = useDocentes({ view: OPTIONS_VIEW })
   const { categorias } = useCategorias()
   const [cargos, setCargos] = useState([])
 

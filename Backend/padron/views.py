@@ -37,6 +37,7 @@ from .serializers import (
     JugadorSerializerDetail,
     DocenteSerializer,
     DocenteTableSerializer,
+    DocenteOpcionSerializer,
     VinculoFamiliarSerializer,
     EstadoAdministrativoSerializer,
     GeneroSerializer,
@@ -621,13 +622,15 @@ def jugador_detail(request, pk):
 def docente_list_create(request):
     if request.method == "GET":
         view = request.query_params.get("vista")
-        if view not in (None, LIST_VIEW):
-            return invalid_view_response()
-        if view == LIST_VIEW:
+        if view not in (None, LIST_VIEW, OPTIONS_VIEW):
+            return invalid_view_response(LIST_VIEW, OPTIONS_VIEW)
+        if view in (LIST_VIEW, OPTIONS_VIEW):
             teachers = list(Docente.objects.select_related("persona", "estado").prefetch_related(
                 "categorias_docente__cargo",
                 "categorias_docente__categoria",
             ))
+            if view == OPTIONS_VIEW:
+                return Response(DocenteOpcionSerializer(teachers, many=True).data)
             context = {
                 "request": request,
                 "document_statuses": documentation_statuses([teacher.persona_id for teacher in teachers], PERFIL_DOCENTE),
