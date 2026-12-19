@@ -60,4 +60,19 @@ if ($changedFiles -match "^Frontend/SGCUB/") {
     Remove-Item Env:VITE_API_URL -ErrorAction SilentlyContinue
 }
 
+# ¿Cambió la configuración de Caddy? (compresión, rutas, encabezados)
+if ($changedFiles -match "^deploy/windows/Caddyfile$") {
+    $caddyExe = "C:\tools\caddy.exe"
+    $caddyConfig = "C:\tools\Caddyfile"
+    $newConfig = "C:\sgcub\deploy\windows\Caddyfile"
+    & $caddyExe validate --config $newConfig --adapter caddyfile
+    if ($LASTEXITCODE -eq 0) {
+        Log "Actualizando la configuración de Caddy..."
+        Copy-Item $newConfig $caddyConfig -Force
+        Restart-Service sgcub-caddy
+    } else {
+        Log "El Caddyfile nuevo no es válido: se mantiene la configuración anterior."
+    }
+}
+
 Log "Actualización completada."

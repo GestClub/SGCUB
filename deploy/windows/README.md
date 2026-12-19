@@ -122,6 +122,10 @@ Para exponer la API y los archivos desde la PC del club sin abrir puertos en el 
 
 El archivo copiado desde `deploy/windows/Caddyfile` deja a Caddy escuchando en `:8080`, sirviendo `C:\documentacion-padron` (`/media/*`) y `staticfiles/` (`/static/*`), reenviando `/api/*` y `/admin/*` a Waitress (`127.0.0.1:8000`) y conservando el encabezado `X-Forwarded-Host` que envía Vercel.
 
+También comprime las respuestas (`encode zstd gzip`): los listados y reportes viajan entre 5 y 10 veces más livianos por la conexión del club.
+
+El script de actualización nocturna copia el `Caddyfile` del repositorio a `C:\tools\Caddyfile` cada vez que cambia, lo valida antes y reinicia `sgcub-caddy`. Si el archivo nuevo no es válido, deja la configuración anterior y lo anota en `C:\tools\update_sgcub.log`.
+
 ---
 
 ### Paso 5: Registrar los Servicios de Windows (arranque automático)
@@ -222,6 +226,14 @@ El script listo está en `C:\tools\actualizar_sgcub.ps1` (copiado de `deploy/win
 3. **Acción:** `powershell.exe` con argumentos `-NoProfile -ExecutionPolicy Bypass -File C:\tools\actualizar_sgcub.ps1`.
 
 *(Alternativa si necesitan despliegue inmediato al mergear: GitHub Actions Self-Hosted Runner en Windows — solo recomendable si el repositorio es privado).*
+
+### Cuando cambia el script de actualización
+
+`C:\tools\actualizar_sgcub.ps1` es una copia: si `deploy/windows/actualizar_sgcub.ps1` cambia en el repositorio, hay que volver a copiarlo a mano (PowerShell como Administrador):
+
+```powershell
+Copy-Item C:\sgcub\deploy\windows\actualizar_sgcub.ps1 C:\tools\actualizar_sgcub.ps1 -Force
+```
 
 ---
 
