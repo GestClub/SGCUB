@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { getWhatsAppReceipts } from '../api/whatsapp'
+import { getWhatsAppReceipt, getWhatsAppReceipts } from '../api/whatsapp'
+import useToast from '../hooks/useToast'
 import { formatAmount, formatDate, formatReceiptPhone } from '../components/personas/format'
 import DataTable from '../components/shared/DataTable'
 import PageHeader from '../components/shared/PageHeader'
@@ -41,7 +42,7 @@ function useReceipts() {
   return { receipts, isLoading, loadError, reload: load, replace }
 }
 
-function ReceiptRow({ receipt, onOpen }) {
+function ReceiptRow({ receipt, onOpen, isOpening }) {
   const socios = (receipt.socios || []).map((socio) => socio.nombre).join(', ')
   const open = () => onOpen(receipt)
   return (
@@ -54,7 +55,8 @@ function ReceiptRow({ receipt, onOpen }) {
         }
       }}
       tabIndex={0}
-      className="cursor-pointer transition-colors hover:bg-surface-container-low/70 focus-visible:outline-none focus-visible:bg-surface-container-low focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60"
+      aria-busy={isOpening}
+      className="cursor-pointer aria-busy:cursor-progress aria-busy:opacity-60 transition-colors hover:bg-surface-container-low/70 focus-visible:outline-none focus-visible:bg-surface-container-low focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60"
     >
       <td className="py-3 px-4 whitespace-nowrap text-sm tabular-nums text-on-surface-variant">{formatReceivedAt(receipt.creado_en)}</td>
       <td className="py-3 px-4">
@@ -81,6 +83,20 @@ export default function WhatsAppReceiptsPage() {
   const { receipts, isLoading, loadError, reload, replace } = useReceipts()
   const [tab, setTab] = useState('PENDIENTES')
   const [selected, setSelected] = useState(null)
+  const [openingId, setOpeningId] = useState(null)
+  const { showToast } = useToast()
+
+  const openReceipt = async (receipt) => {
+    if (openingId) return
+    setOpeningId(receipt.id)
+    try {
+      setSelected(await getWhatsAppReceipt(receipt.id))
+    } catch {
+      showToast({ tone: 'error', title: 'No se pudo abrir el comprobante', description: 'Probá de nuevo en unos segundos.' })
+    } finally {
+      setOpeningId(null)
+    }
+  }
 
   const tabOptions = useMemo(() => RECEIPT_TABS.map((option) => ({
     value: option.value,
@@ -127,7 +143,7 @@ export default function WhatsAppReceiptsPage() {
             onRetry={reload}
             emptyText={tab === 'PENDIENTES' ? 'No hay comprobantes pendientes de revisión.' : 'No hay comprobantes en esta lista.'}
           />
-          {!isLoading && !loadError && visible.map((receipt) => <ReceiptRow key={receipt.id} receipt={receipt} onOpen={setSelected} />)}
+          {!isLoading && !loadError && visible.map((receipt) => <ReceiptRow key={receipt.id} receipt={receipt} onOpen={openReceipt} isOpening={openingId === receipt.id} />)}
         </DataTable>
       </div>
 

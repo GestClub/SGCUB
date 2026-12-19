@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
+import { OPTIONS_VIEW } from '../api/listView'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, API_ORIGIN } from '../api/conf'
 import { getCargosDocente, getDocente, patchDocente, postDocente } from '../api/docentes'
@@ -159,8 +160,8 @@ function DocenteForm() {
   const editando = Boolean(id)
   const navigate = useNavigate()
 
-  const { docentes } = useDocentes()
-  const { socios } = useSocio()
+  const { docentes } = useDocentes({ view: OPTIONS_VIEW })
+  const { socios } = useSocio({ view: OPTIONS_VIEW })
   const { categorias } = useCategorias()
   const { generos } = useGeneros()
   const { localidades, crearLocalidad } = useLocalidades()

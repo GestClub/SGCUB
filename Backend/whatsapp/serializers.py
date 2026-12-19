@@ -189,3 +189,22 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
 
     def get_fecha_envio(self, receipt):
         return sent_on(receipt.mensaje).isoformat()
+
+
+class ComprobanteTransferenciaListSerializer(ComprobanteTransferenciaSerializer):
+    class Meta(ComprobanteTransferenciaSerializer.Meta):
+        fields = [
+            "id",
+            "creado_en",
+            "telefono",
+            "nombre_perfil",
+            "persona_nombre",
+            "estado",
+            "estado_display",
+            "monto",
+            "fecha_operacion",
+            "numero_operacion",
+            "advertencias",
+            "socios",
+        ]
+        read_only_fields = fields

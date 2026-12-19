@@ -1459,3 +1459,51 @@ class InboundReceiptTest(TestCase):
         self.assertTrue(pending.archivo.name)
         import os
         self.assertFalse(os.path.exists(path))
+
+
+class ReceiptListTest(TestCase):
+    def setUp(self):
+        self.api = APIClient()
+        self.api.force_authenticate(get_user_model().objects.create_user(username="revisor"))
+        self.socio = Socio.objects.create(persona=Persona.objects.create(nombre="Ana", apellido="Paz", dni="30111222"))
+
+    def receipt(self, index):
+        from .models import ComprobanteTransferencia
+
+        message = MensajeWhatsApp.objects.create(
+            wamid=f"wamid.list{index}",
+            direccion=DireccionMensaje.ENTRANTE,
+            telefono="5492215551234",
+            tipo=TipoMensaje.IMAGE,
+            contenido={"type": "image", "image": {"id": f"M{index}"}},
+            estado=EstadoMensaje.RECIBIDO,
+        )
+        receipt = ComprobanteTransferencia.objects.create(mensaje=message, telefono="5492215551234")
+        receipt.socios.add(self.socio)
+        return receipt
+
+    def test_el_listado_trae_solo_las_columnas_de_la_tabla(self):
+        receipt = self.receipt(1)
+        row = self.api.get(reverse("whatsapp-comprobantes")).data[0]
+        self.assertEqual({
+            "id", "creado_en", "telefono", "nombre_perfil", "persona_nombre", "estado", "estado_display",
+            "monto", "fecha_operacion", "numero_operacion", "advertencias", "socios",
+        }, set(row))
+        self.assertEqual([{"socio_id": self.socio.pk, "nombre": "Ana Paz"}], row["socios"])
+        detail = self.api.get(reverse("whatsapp-comprobante-detalle", args=[receipt.pk])).data
+        self.assertIn("recibos", detail)
+        self.assertIn("observaciones", detail)
+
+    def test_la_cantidad_de_consultas_no_crece_con_los_comprobantes(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.receipt(1)
+        with CaptureQueriesContext(connection) as one:
+            self.api.get(reverse("whatsapp-comprobantes"))
+        for index in range(2, 6):
+            self.receipt(index)
+        with CaptureQueriesContext(connection) as several:
+            response = self.api.get(reverse("whatsapp-comprobantes"))
+        self.assertEqual(5, len(response.data))
+        self.assertEqual(len(one.captured_queries), len(several.captured_queries))

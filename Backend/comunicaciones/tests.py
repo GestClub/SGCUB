@@ -231,6 +231,36 @@ class HistorialPorCanalTest(TestCase):
         self.assertEqual(ids, [por_mail.pk])
 
 
+    def test_la_cantidad_de_consultas_no_crece_con_los_envios(self):
+        from django.contrib.auth import get_user_model
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.urls import reverse
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+        client.force_authenticate(get_user_model().objects.create_user(username="historial"))
+        notificacion = Notificacion.objects.create(titulo="Aviso", contenido="Texto")
+
+        def agregar_envio(indice):
+            persona = Persona.objects.create(nombre="Socio", apellido=str(indice), dni=f"8765432{indice}", email=f"socio{indice}@example.com")
+            EnvioNotificacion.objects.create(notificacion=notificacion, socio=Socio.objects.create(persona=persona), canal=CanalNotificacion.MAIL)
+
+        def consultas():
+            with CaptureQueriesContext(connection) as capturadas:
+                respuesta = client.get(reverse("notificacion-list-create"), {"canal": "MAIL"})
+            return len(capturadas.captured_queries), respuesta.data
+
+        agregar_envio(0)
+        una, _ = consultas()
+        for indice in range(1, 5):
+            agregar_envio(indice)
+        varias, data = consultas()
+
+        self.assertEqual(una, varias)
+        self.assertEqual("socio4@example.com", data[0]["envios"][-1]["destinatario_contacto"])
+
+
 class ContactosMailTest(TestCase):
     def test_resuelve_solo_los_socios_pedidos(self):
         from django.contrib.auth import get_user_model

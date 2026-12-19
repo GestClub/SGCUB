@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { OPTIONS_VIEW } from '../api/listView'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getJugador, patchJugador, postJugador } from '../api/jugadores'
 import { getLigas } from '../api/ligas'
@@ -124,7 +125,7 @@ function JugadorForm() {
   const editando = Boolean(id)
   const navigate = useNavigate()
 
-  const { socios } = useSocio()
+  const { socios } = useSocio({ view: OPTIONS_VIEW })
   const { categorias } = useCategorias()
   const { estados } = useEstados()
   const { generos } = useGeneros()
