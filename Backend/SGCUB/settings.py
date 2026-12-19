@@ -262,19 +262,34 @@ DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'sg
 EMAIL_TIMEOUT = int(os.environ.get('EMAIL_TIMEOUT', 15))
 EMAIL_SEND_INTERVAL = float(os.environ.get('EMAIL_SEND_INTERVAL', 1))
 
+LOG_DIR = Path(os.environ.get("LOG_DIR", BASE_DIR / "logs"))
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+ERROR_LOG_FILE = LOG_DIR / ("errores_qcluster.log" if "qcluster" in sys.argv else "errores.log")
+
 #Conf de logging
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
         "audit": {"format": "%(asctime)s [AUDITORIA] %(message)s"},
+        "error": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"},
     },
     "handlers": {
         "console": {"class": "logging.StreamHandler"},
         "audit_console": {"class": "logging.StreamHandler", "formatter": "audit"},
+        "error_file": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": ERROR_LOG_FILE,
+            "maxBytes": 5 * 1024 * 1024,
+            "backupCount": 3,
+            "encoding": "utf-8",
+            "delay": True,
+            "level": "ERROR",
+            "formatter": "error",
+        },
     },
     "root": {
-        "handlers": ["console"],
+        "handlers": ["console", "error_file"],
         "level": "INFO",
     },
     "loggers": {

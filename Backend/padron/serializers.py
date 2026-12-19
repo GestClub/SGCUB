@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 from django.db import transaction
+from django.utils import timezone
 from .models import CATEGORY_CHANGE_MANUAL, CargoDocente, DocenteCategoria, Persona, Socio, Categoria, Jugador, Docente, EstadoDeportivo, VinculoFamiliar, EstadoAdministrativo, Genero, Localidad, Barrio, Domicilio, EDAD_MAYORIA, ESTADO_ADMINISTRATIVO_ACTIVO, ESTADO_ADMINISTRATIVO_INACTIVO, SIZES_CHOICES, age_from, ObraSocial, Liga, TalleIndumentaria, TipoRelacionFamiliar
 from auditoria.services import audit_context, preserve_audit_context
 from finanzas.services import create_or_update_player_current_cuota, schedule_exemption_sync
@@ -133,6 +134,11 @@ MANDATORY_CONTACT_FIELDS = {
 def validate_dni(value):
     if not DNI_REGEX.fullmatch(value or ""):
         raise serializers.ValidationError("El DNI debe ser numérico y tener entre 7 y 8 dígitos.")
+
+
+def validate_birth_date(value):
+    if value and value > timezone.localdate():
+        raise serializers.ValidationError("La fecha de nacimiento no puede ser posterior a hoy.")
 
 
 def validate_obligatory_fields(data, is_creation, fields=MANDATORY_PERSONA_FIELDS):
@@ -445,6 +451,7 @@ class PersonaSerializer(serializers.ModelSerializer):
             "domicilio_localidad", "domicilio_localidad_nombre", "foto", "foto_url","perfiles",
         ]
         read_only_fields = ["persona_id"]
+        extra_kwargs = {"fecha_nacimiento": {"validators": [validate_birth_date]}}
 
     def get_perfiles(self, person):
         profiles = get_persona_profiles(person)
@@ -549,7 +556,9 @@ class SocioSerializer(serializers.ModelSerializer):
     dni = serializers.CharField(source="persona.dni", max_length=8, validators=[validate_dni])
     telefono = serializers.CharField(source="persona.telefono")
     email = serializers.EmailField(source="persona.email", required=False, allow_null=True, allow_blank=True)
-    fecha_nacimiento = serializers.DateField(source="persona.fecha_nacimiento", required=False, allow_null=True)
+    fecha_nacimiento = serializers.DateField(
+        source="persona.fecha_nacimiento", required=False, allow_null=True, validators=[validate_birth_date]
+    )
     edad = serializers.IntegerField(source="persona.edad", read_only=True)
     genero = serializers.PrimaryKeyRelatedField(source="persona.genero", queryset=Genero.objects.all(), required=False, allow_null=True)
     genero_nombre = serializers.CharField(source="persona.genero.nombre", read_only=True)

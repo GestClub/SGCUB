@@ -89,12 +89,16 @@ def is_active(profile):
     return profile is not None and not profile.is_inactive
 
 
+def valid_age(age):
+    return age if age is not None and age >= 0 else None
+
+
 def range_of(value, ranges):
-    return next(key for key, _, low, high in ranges if value >= low and (high is None or value <= high))
+    return next((key for key, _, low, high in ranges if value >= low and (high is None or value <= high)), None)
 
 
 def age_range_of(age):
-    return NO_DATA if age is None else range_of(age, AGE_RANGES)
+    return NO_DATA if age is None else range_of(age, AGE_RANGES) or NO_DATA
 
 
 def full_years(start, end):
@@ -183,7 +187,7 @@ def build_row(persona, documentation, today):
     if role == PARTIAL_LEAVE:
         player = None
 
-    age = age_from(persona.fecha_nacimiento)
+    age = valid_age(age_from(persona.fecha_nacimiento))
     seniority = seniority_of(member, today)
     locality = getattr(persona.domicilio, "localidad", None)
     health_insurance = player.obra_social.strip() if player is not None else ""
