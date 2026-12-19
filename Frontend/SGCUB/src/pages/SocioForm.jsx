@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { OPTIONS_VIEW } from '../api/listView'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/conf'
 import { getSocio } from '../api/socios'
@@ -29,7 +30,7 @@ function SocioForm() {
   const editando = Boolean(id)
   const navigate = useNavigate()
 
-  const { socios, crearSocio, modificarSocio } = useSocio()
+  const { socios, crearSocio, modificarSocio } = useSocio({ view: OPTIONS_VIEW })
   const { generos } = useGeneros()
   const { localidades, crearLocalidad } = useLocalidades()
 

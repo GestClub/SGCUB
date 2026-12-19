@@ -466,6 +466,22 @@ class PadronViewTests(APITestCase):
         self.assertEqual(5, len(response.data))
         self.assertEqual(len(uno.captured_queries), len(varios.captured_queries))
 
+    def test_socio_get_list_vista_opciones_devuelve_solo_datos_para_elegir(self):
+        socio = self.crear_socio_orm()
+        self.crear_jugador_orm()
+        with CaptureQueriesContext(connection) as consultas:
+            response = self.client.get("/api/padron/socio/?vista=opciones", format="json")
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(1, len(consultas.captured_queries))
+        fila = next(item for item in response.data if item["socio_id"] == socio.socio_id)
+        self.assertEqual({
+            "socio_id", "persona", "numero_socio", "nombre", "apellido", "dni", "email",
+            "estado_administrativo", "estado_administrativo_nombre", "es_jugador",
+        }, set(fila))
+        self.assertEqual(socio.persona.dni, fila["dni"])
+        self.assertFalse(fila["es_jugador"])
+        self.assertTrue(next(item for item in response.data if item["socio_id"] != socio.socio_id)["es_jugador"])
+
     def test_socio_get_list_rechaza_vista_desconocida(self):
         response = self.client.get("/api/padron/socio/?vista=completa", format="json")
         self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)

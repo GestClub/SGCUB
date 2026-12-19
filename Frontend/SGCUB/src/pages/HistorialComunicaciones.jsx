@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { getComunicacionesKPIs, getContactosMail, getHistorialNotificaciones } from '../api/comunicaciones'
 import { getSocios } from '../api/socios'
+import { OPTIONS_VIEW } from '../api/listView'
 import ComunicacionesKPIs from '../components/comunicaciones/ComunicacionesKPIs'
 import { deliveryBreakdown, deliveryCounts } from '../components/comunicaciones/deliveryStates'
 import { emailDetailPath } from '../components/comunicaciones/emailRoutes'
@@ -98,7 +99,7 @@ export default function HistorialComunicaciones() {
       const [kpisRes, notifRes, sociosRes, contactsRes] = await Promise.allSettled([
         getComunicacionesKPIs(),
         getHistorialNotificaciones(),
-        getSocios(),
+        getSocios({ view: OPTIONS_VIEW }),
         getContactosMail(),
       ])
 

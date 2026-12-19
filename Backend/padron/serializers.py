@@ -670,6 +670,23 @@ class SocioListSerializer(serializers.ModelSerializer):
         return account_summary(self.context, socio)
 
 
+class SocioOpcionSerializer(serializers.ModelSerializer):
+    nombre = serializers.CharField(source="persona.nombre", read_only=True)
+    apellido = serializers.CharField(source="persona.apellido", read_only=True)
+    dni = serializers.CharField(source="persona.dni", read_only=True)
+    email = serializers.CharField(source="persona.email", read_only=True, allow_null=True)
+    estado_administrativo_nombre = serializers.CharField(source="estado_administrativo.nombre", read_only=True)
+    es_jugador = serializers.BooleanField(source="is_player", read_only=True)
+
+    class Meta:
+        model = Socio
+        fields = [
+            "socio_id", "persona", "numero_socio", "nombre", "apellido", "dni", "email",
+            "estado_administrativo", "estado_administrativo_nombre", "es_jugador",
+        ]
+        read_only_fields = fields
+
+
 class JugadorSocioSerializer(serializers.ModelSerializer):
     nombre = serializers.CharField(source="persona.nombre", read_only=True)
     apellido = serializers.CharField(source="persona.apellido", read_only=True)

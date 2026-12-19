@@ -26,6 +26,7 @@ from .serializers import (
     DocenteCategoriaSerializer,
     PersonaSerializer,
     SocioListSerializer,
+    SocioOpcionSerializer,
     SocioSerializer,
     CategoriaSerializer,
     CategoriaListSerializer,
@@ -52,6 +53,7 @@ from .serializers import (
 
 PERSONA_SEARCH_LIMIT = 10
 LIST_VIEW = "listado"
+OPTIONS_VIEW = "opciones"
 
 
 def request_user(request):
@@ -71,8 +73,9 @@ def talle_sort_key(nombre):
     return (2, 0, name)
 
 
-def invalid_view_response():
-    return Response({"vista": f"Debe ser '{LIST_VIEW}'."}, status=status.HTTP_400_BAD_REQUEST)
+def invalid_view_response(*views):
+    allowed = " o ".join(f"'{view}'" for view in (views or (LIST_VIEW,)))
+    return Response({"vista": f"Debe ser {allowed}."}, status=status.HTTP_400_BAD_REQUEST)
 
 
 @extend_schema(tags=["Padron / Genero"], request=GeneroSerializer, responses=GeneroSerializer)
@@ -283,9 +286,9 @@ def persona_detail(request, pk):
 def socio_list_create(request):
     if request.method == "GET":
         view = request.query_params.get("vista")
-        if view not in (None, LIST_VIEW):
-            return invalid_view_response()
-        if view == LIST_VIEW:
+        if view not in (None, LIST_VIEW, OPTIONS_VIEW):
+            return invalid_view_response(LIST_VIEW, OPTIONS_VIEW)
+        if view in (LIST_VIEW, OPTIONS_VIEW):
             members = Socio.objects.select_related("persona", "estado_administrativo", "jugador__estado")
         else:
             members = Socio.objects.select_related(
@@ -299,6 +302,8 @@ def socio_list_create(request):
                 Q(estado_administrativo__nombre=ESTADO_ADMINISTRATIVO_ACTIVO) & ~Q(jugador__estado__nombre=ESTADO_DEPORTIVO_ACTIVO)
             )
             members = members.exclude(members_only) if is_player == "true" else members.filter(members_only)
+        if view == OPTIONS_VIEW:
+            return Response(SocioOpcionSerializer(members, many=True).data)
         if view == LIST_VIEW:
             members = list(members)
             context = {"request": request, "account_summaries": account_debt_summaries([member.pk for member in members])}
