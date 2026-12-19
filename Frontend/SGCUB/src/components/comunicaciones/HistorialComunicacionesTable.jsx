@@ -9,6 +9,7 @@ import StatusBadge from '../shared/StatusBadge'
 import TableMessageRow from '../shared/TableMessageRow'
 import TablePagination from '../shared/TablePagination'
 import TableSearchInput from '../shared/TableSearchInput'
+import { matchesSearch } from '../shared/search'
 import TableTabs from '../shared/TableTabs'
 import CancelQueueDialog from './CancelQueueDialog'
 import { NOTIFICATION_BADGES, deliveryCounts, stateBadge } from './deliveryStates'
@@ -60,7 +61,7 @@ export default function HistorialComunicacionesTable({
   }, [notificaciones])
 
   const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase()
+    const query = search.trim()
     return notificaciones.filter((notif) => {
       if (statusFilter === WITH_FAILURES ? !hasFailures(notif) : statusFilter !== 'TODAS' && notif.estado !== statusFilter) {
         return false
@@ -68,19 +69,11 @@ export default function HistorialComunicacionesTable({
       if (origenFilter && notif.origen !== origenFilter) {
         return false
       }
-      const envios = notif.envios || []
       if (!query) return true
-      const matchText =
-        (notif.titulo || '').toLowerCase().includes(query) ||
-        (notif.asunto || '').toLowerCase().includes(query) ||
-        (notif.contenido || '').toLowerCase().includes(query) ||
-        envios.some(
-          (e) =>
-            (e.socio_nombre || '').toLowerCase().includes(query) ||
-            (e.socio_dni || '').toLowerCase().includes(query) ||
-            (e.destinatario_contacto || '').toLowerCase().includes(query)
-        )
-      return matchText
+      const notificationFields = [notif.titulo, notif.asunto, notif.contenido]
+      return matchesSearch(query, notificationFields) || (notif.envios || []).some(
+        (e) => matchesSearch(query, [...notificationFields, e.socio_nombre, e.socio_dni, e.destinatario_contacto]),
+      )
     })
   }, [notificaciones, search, statusFilter, origenFilter])
 

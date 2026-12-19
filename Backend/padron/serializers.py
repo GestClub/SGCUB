@@ -188,6 +188,40 @@ def get_persona_profiles(person):
     }
 
 
+def family_links(person):
+    return [
+        {
+            **(
+                {"jugador_id": link.jugador_id, "jugador_nombre": str(link.jugador.socio.persona)}
+                if link.jugador_id
+                else {}
+            ),
+            **(
+                {"docente_id": link.docente_id, "docente_nombre": str(link.docente.persona)}
+                if link.docente_id
+                else {}
+            ),
+            "relacion": link.relacion,
+        }
+        for link in person.vinculos_familiares.all()
+    ]
+
+
+class PersonaBusquedaSerializer(serializers.ModelSerializer):
+    perfiles = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Persona
+        fields = ["persona_id", "nombre", "apellido", "dni", "perfiles"]
+
+    def get_perfiles(self, person):
+        profiles = get_persona_profiles(person)
+        profiles.pop("persona_id")
+        if self.context.get("include_links"):
+            profiles["vinculos"] = family_links(person)
+        return profiles
+
+
 def duplicated_dni_error(person, message="Ya existe una persona con este DNI."):
     profiles = {key: pk for key, pk in get_persona_profiles(person).items() if pk is not None}
     return serializers.ValidationError({"dni": [message], "persona_existente": profiles})
@@ -415,22 +449,7 @@ class PersonaSerializer(serializers.ModelSerializer):
     def get_perfiles(self, person):
         profiles = get_persona_profiles(person)
         profiles.pop("persona_id")
-        profiles["vinculos"] = [
-            {
-                **(
-                    {"jugador_id": link.jugador_id, "jugador_nombre": str(link.jugador.socio.persona)}
-                    if link.jugador_id
-                    else {}
-                ),
-                **(
-                    {"docente_id": link.docente_id, "docente_nombre": str(link.docente.persona)}
-                    if link.docente_id
-                    else {}
-                ),
-                "relacion": link.relacion,
-            }
-            for link in person.vinculos_familiares.all()
-        ]
+        profiles["vinculos"] = family_links(person)
         return profiles
     
     def get_foto_url(self, person):
