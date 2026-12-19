@@ -486,7 +486,6 @@ def debtors_among(persona_ids):
             movimiento__cuenta_corriente__socio__persona_id__in=persona_ids,
         )
         .select_related("movimiento__cuenta_corriente__socio")
-        .prefetch_related("items")
     )
     pending = pending_amounts(cuotas)
     debts = Counter()
