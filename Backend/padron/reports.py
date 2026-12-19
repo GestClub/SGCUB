@@ -4,7 +4,7 @@ from statistics import mean
 from django.db.models import Q
 from django.utils import timezone
 
-from documental.services import build_padron_documental, is_minor
+from documental.services import documentation_overview, is_minor
 from padron.contacts import family_contacts
 from finanzas.models import OVERDUE_CUOTA_STATES, Cuota
 from finanzas.services import pending_amounts
@@ -169,7 +169,7 @@ def leave_date_of(member, teacher):
 
 def documentation_by_person():
     enabled = {}
-    for persona in build_padron_documental()["personas"]:
+    for persona in documentation_overview():
         enabled[persona["persona_id"]] = enabled.get(persona["persona_id"], True) and persona["habilitado"]
     return {persona_id: ENABLED if value else DISABLED for persona_id, value in enabled.items()}
 
@@ -490,7 +490,6 @@ def debtors_among(persona_ids):
             movimiento__cuenta_corriente__socio__persona_id__in=persona_ids,
         )
         .select_related("movimiento__cuenta_corriente__socio")
-        .prefetch_related("items")
     )
     pending = pending_amounts(cuotas)
     debts = Counter()

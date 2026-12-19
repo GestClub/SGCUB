@@ -110,6 +110,45 @@ def applies_to(tipo, perfil):
     return tipo.aplica_jugador if perfil == PERFIL_JUGADOR else tipo.aplica_docente
 
 
+def profile_documents(tipos, perfil, persona_id, documents):
+    for tipo in tipos:
+        document = documents.get((persona_id, tipo.id_tipo_documento))
+        if applies_to(tipo, perfil) and (tipo.obligatorio or document):
+            yield tipo, document
+
+
+def is_enabled(required_states):
+    return not any(state in DISQUALIFYING_STATES for state in required_states)
+
+
+def active_persona_profiles():
+    players = Jugador.objects.filter(estado__nombre=ESTADO_DEPORTIVO_ACTIVO).values_list("socio__persona_id", flat=True)
+    teachers = Docente.objects.filter(estado__nombre=ESTADO_ADMINISTRATIVO_ACTIVO).values_list("persona_id", flat=True)
+    return [(PERFIL_JUGADOR, persona_id) for persona_id in players] + [(PERFIL_DOCENTE, persona_id) for persona_id in teachers]
+
+
+def documentation_overview():
+    today = timezone.localdate()
+    alert_days = ConfiguracionGeneral.load().dias_alerta_documentos
+    tipos = list(TipoDocumento.objects.filter(activo=True))
+    profiles = active_persona_profiles()
+    documents = latest_documents({persona_id for _, persona_id in profiles}, tipos)
+
+    overview = []
+    for perfil, persona_id in profiles:
+        states = [
+            (tipo.obligatorio, document_state(document, today, alert_days))
+            for tipo, document in profile_documents(tipos, perfil, persona_id, documents)
+        ]
+        overview.append({
+            "perfil": perfil,
+            "persona_id": persona_id,
+            "estados": [state for _, state in states],
+            "habilitado": is_enabled(state for required, state in states if required),
+        })
+    return overview
+
+
 def serialize_document(tipo, document, today, alert_days):
     return {
         "tipo_documento": tipo.id_tipo_documento,
@@ -159,11 +198,10 @@ def build_padron_documental():
     personas = []
     for profile in profiles:
         persona = profile.pop("persona")
-        documentos = []
-        for tipo in tipos:
-            document = documents.get((persona.persona_id, tipo.id_tipo_documento))
-            if applies_to(tipo, profile["perfil"]) and (tipo.obligatorio or document):
-                documentos.append(serialize_document(tipo, document, today, alert_days))
+        documentos = [
+            serialize_document(tipo, document, today, alert_days)
+            for tipo, document in profile_documents(tipos, profile["perfil"], persona.persona_id, documents)
+        ]
         personas.append({
             **profile,
             "clave": f"{profile['perfil']}-{profile['perfil_id']}",
@@ -173,9 +211,7 @@ def build_padron_documental():
             "dni": persona.dni,
             "email": persona.email or "",
             "telefono": persona.telefono or "",
-            "habilitado": not any(
-                documento["obligatorio"] and documento["estado"] in DISQUALIFYING_STATES for documento in documentos
-            ),
+            "habilitado": is_enabled(documento["estado"] for documento in documentos if documento["obligatorio"]),
             "documentos": documentos,
         })
 
