@@ -23,6 +23,7 @@ from .models import CargoDocente, Persona, Socio, Categoria, Jugador, Docente, E
 from .serializers import (
     CargoDocenteSerializer,
     DocenteCategoriaSerializer,
+    PersonaBusquedaSerializer,
     PersonaSerializer,
     SocioListSerializer,
     SocioSerializer,
@@ -50,6 +51,7 @@ from .serializers import (
 )
 
 PERSONA_SEARCH_LIMIT = 10
+DNI_PREFIX_SEARCH_LIMIT = 5
 LIST_VIEW = "listado"
 
 
@@ -192,36 +194,47 @@ def estado_administrativo_detail(request, pk):
     return Response(serializer.data)
 
 
+def search_personas(text):
+    links = VinculoFamiliar.objects.select_related("jugador__socio__persona", "docente__persona")
+    people = Persona.objects.select_related("socio__jugador", "docente").prefetch_related(
+        Prefetch("vinculos_familiares", queryset=links)
+    ).annotate(
+        normalized_name=normalized_field("nombre"),
+        normalized_surname=normalized_field("apellido"),
+    )
+    for term in normalize_text(text).split():
+        term_filter = (
+            Q(dni__startswith=term)
+            | Q(normalized_name__contains=term)
+            | Q(normalized_surname__contains=term)
+        )
+        if term.isdigit():
+            term_filter |= Q(socio__numero_socio=int(term))
+        people = people.filter(term_filter)
+    return people.order_by("apellido", "nombre")[:PERSONA_SEARCH_LIMIT]
+
+
 @extend_schema(tags=["Padron / Persona"], request=PersonaSerializer, responses=PersonaSerializer)
 @api_view(["GET", "POST"])
 @parser_classes([MultiPartParser, FormParser, JSONParser])
 def persona_list_create(request):
     if request.method == "GET":
-        people = Persona.objects.select_related(
-            "genero", "domicilio__localidad", "domicilio__barrio", "socio__jugador", "docente"
-        ).prefetch_related("vinculos_familiares__jugador__socio__persona", "vinculos_familiares__docente__persona")
         dni = request.query_params.get("dni")
         dni_prefix = request.query_params.get("dni_prefix")
         search = request.query_params.get("q", "").strip()
+        if not dni and dni_prefix:
+            people = Persona.objects.select_related("socio__jugador", "docente")
+            people = people.filter(dni__startswith=dni_prefix).order_by("dni")[:DNI_PREFIX_SEARCH_LIMIT]
+            return Response(PersonaBusquedaSerializer(people, many=True).data)
+        if not dni and search:
+            return Response(PersonaBusquedaSerializer(
+                search_personas(search), many=True, context={"include_links": True}
+            ).data)
+        people = Persona.objects.select_related(
+            "genero", "domicilio__localidad", "domicilio__barrio", "socio__jugador", "docente"
+        ).prefetch_related("vinculos_familiares__jugador__socio__persona", "vinculos_familiares__docente__persona")
         if dni:
             people = people.filter(dni=dni)
-        elif dni_prefix:
-            people = people.filter(dni__startswith=dni_prefix).order_by("dni")[:5]
-        elif search:
-            people = people.annotate(
-                normalized_name=normalized_field("nombre"),
-                normalized_surname=normalized_field("apellido"),
-            )
-            for term in normalize_text(search).split():
-                term_filter = (
-                    Q(dni__startswith=term)
-                    | Q(normalized_name__contains=term)
-                    | Q(normalized_surname__contains=term)
-                )
-                if term.isdigit():
-                    term_filter |= Q(socio__numero_socio=int(term))
-                people = people.filter(term_filter)
-            people = people.order_by("apellido", "nombre")[:PERSONA_SEARCH_LIMIT]
         serializer = PersonaSerializer(people, many=True, context={"request": request})
         return Response(serializer.data)
 
