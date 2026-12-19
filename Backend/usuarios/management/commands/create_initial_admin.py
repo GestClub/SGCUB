@@ -33,7 +33,11 @@ class Command(BaseCommand):
             return
 
         if User.objects.filter(username=dni).exists():
-            self.stdout.write(f"El administrador inicial ({dni}) ya existe.")
+            promoted = User.objects.filter(username=dni, is_superuser=False).update(is_superuser=True, is_staff=True)
+            if promoted:
+                self.stdout.write(self.style.SUCCESS(f"El administrador inicial ({dni}) ahora es superusuario."))
+            else:
+                self.stdout.write(f"El administrador inicial ({dni}) ya existe.")
             return
 
         user = User.objects.create_user(

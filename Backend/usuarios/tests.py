@@ -1,7 +1,9 @@
 import os
+from importlib import import_module
 from io import StringIO
 from unittest.mock import patch
 
+from django.apps import apps as django_apps
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
@@ -403,12 +405,24 @@ class CreateInitialAdminCommandTests(TestCase):
         self.assertTrue(user.perfil.must_change_password)
 
     def test_does_nothing_if_user_already_exists(self):
-        User.objects.create_user(username="30123456", password="mi-clave")
+        User.objects.create_user(username="30123456", password="mi-clave", is_staff=True, is_superuser=True)
 
         output = self.run_command(ADMIN_DNI="30123456", ADMIN_PASSWORD="clave-del-env")
 
         self.assertIn("ya existe", output)
         self.assertTrue(User.objects.get(username="30123456").check_password("mi-clave"))
+
+    def test_promotes_an_existing_administrador_without_touching_the_password(self):
+        User.objects.create_user(username="30123456", password="mi-clave")
+
+        output = self.run_command(ADMIN_DNI="30123456", ADMIN_PASSWORD="clave-del-env")
+
+        user = User.objects.get(username="30123456")
+        self.assertIn("ahora es superusuario", output)
+        self.assertTrue(user.is_superuser)
+        self.assertTrue(user.is_staff)
+        self.assertTrue(user.check_password("mi-clave"))
+
 
     def test_skips_without_env_variables(self):
         output = self.run_command(ADMIN_DNI="", ADMIN_PASSWORD="")
@@ -421,3 +435,26 @@ class CreateInitialAdminCommandTests(TestCase):
 
         self.assertIn("ADMIN_DNI inválido", output)
         self.assertFalse(User.objects.exists())
+
+
+class PromoteInitialAdminMigrationTests(TestCase):
+    def promote(self, dni):
+        migration = import_module("usuarios.migrations.0002_administrador_inicial_superusuario")
+        with patch.dict(os.environ, {"ADMIN_DNI": dni}, clear=False):
+            migration.promote_initial_admin(django_apps, None)
+
+    def test_promotes_only_the_user_of_admin_dni(self):
+        User.objects.create_user(username="99999999")
+        User.objects.create_user(username="30123456")
+
+        self.promote("99.999.999")
+
+        self.assertTrue(User.objects.get(username="99999999").is_superuser)
+        self.assertFalse(User.objects.get(username="30123456").is_superuser)
+
+    def test_without_admin_dni_does_nothing(self):
+        User.objects.create_user(username="99999999")
+
+        self.promote("")
+
+        self.assertFalse(User.objects.filter(is_superuser=True).exists())
