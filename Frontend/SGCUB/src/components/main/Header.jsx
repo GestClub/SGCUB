@@ -1,16 +1,17 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router-dom";
 import { Menu } from "@mantine/core";
 import { useAuth } from "../../auth/useAuth";
 import useTheme from "../../hooks/useTheme";
 import useRegisterPayment from "../../hooks/useRegisterPayment";
-import OtroMovimientoModal from "../finanzas/OtroMovimientoModal";
 import { notifyCajaChanged } from "../finanzas/cajaEvents";
 import { INCOME, MANUAL_REFUND } from "../finanzas/conceptOrigins";
 import { PrimaryButton, SecondaryButton } from "../personas/tabs/parts";
 import HeaderSearch from "./HeaderSearch";
 import HelpModal from "./HelpModal";
 import "./header.css";
+
+const OtroMovimientoModal = lazy(() => import("../finanzas/OtroMovimientoModal"));
 
 const getInitials = (fullName = "") =>
   fullName
@@ -26,7 +27,13 @@ export default function Header({ collapsed = false, peek = false, mobile = false
   const { isDark, toggleTheme } = useTheme();
   const [menuOpened, setMenuOpened] = useState(false);
   const [movementOperation, setMovementOperation] = useState(null);
+  const [movementUsed, setMovementUsed] = useState(false);
   const [ayudaAbierta, setAyudaAbierta] = useState(false);
+
+  const openMovement = (operation) => {
+    setMovementUsed(true);
+    setMovementOperation(operation);
+  };
   const { openPayment } = useRegisterPayment();
 
   return (
@@ -77,7 +84,7 @@ export default function Header({ collapsed = false, peek = false, mobile = false
                       add_circle
                     </span>
                   }
-                    onClick={() => setMovementOperation(INCOME)}
+                    onClick={() => openMovement(INCOME)}
                   >
                     <span className="text-base text-on-surface">Registrar ingreso</span>
                   </Menu.Item>
@@ -87,7 +94,7 @@ export default function Header({ collapsed = false, peek = false, mobile = false
                       remove_circle
                     </span>
                   }
-                    onClick={() => setMovementOperation(MANUAL_REFUND)}
+                    onClick={() => openMovement(MANUAL_REFUND)}
                   >
                     <span className="text-base text-on-surface">Registrar devolución</span>
                   </Menu.Item>
@@ -176,12 +183,16 @@ export default function Header({ collapsed = false, peek = false, mobile = false
         </div>
       </div>
 
-      <OtroMovimientoModal
-        opened={Boolean(movementOperation)}
-        operation={movementOperation}
-        onClose={() => setMovementOperation(null)}
-        onSuccess={notifyCajaChanged}
-      />
+      {movementUsed && (
+        <Suspense fallback={null}>
+          <OtroMovimientoModal
+            opened={Boolean(movementOperation)}
+            operation={movementOperation}
+            onClose={() => setMovementOperation(null)}
+            onSuccess={notifyCajaChanged}
+          />
+        </Suspense>
+      )}
       <HelpModal opened={ayudaAbierta} onClose={() => setAyudaAbierta(false)} />
     </header>
   );

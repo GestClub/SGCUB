@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { RegisterPaymentContext } from './registerPaymentContext'
-import RegisterPaymentModal from './RegisterPaymentModal'
+
+const RegisterPaymentModal = lazy(() => import('./RegisterPaymentModal'))
 
 const NO_CUOTAS = []
 
@@ -21,15 +22,19 @@ function RegisterPaymentProvider({ children }) {
   return (
     <RegisterPaymentContext.Provider value={value}>
       {children}
-      <RegisterPaymentModal
-        key={request.id}
-        opened={request.opened}
-        initialSocioId={request.socioId}
-        initialCuotaIds={request.cuotaIds}
-        reversal={request.reversal}
-        onClose={close}
-        onSuccess={request.onSuccess ?? undefined}
-      />
+      {request.id > 0 && (
+        <Suspense fallback={null}>
+          <RegisterPaymentModal
+            key={request.id}
+            opened={request.opened}
+            initialSocioId={request.socioId}
+            initialCuotaIds={request.cuotaIds}
+            reversal={request.reversal}
+            onClose={close}
+            onSuccess={request.onSuccess ?? undefined}
+          />
+        </Suspense>
+      )}
     </RegisterPaymentContext.Provider>
   )
 }
