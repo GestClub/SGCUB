@@ -927,3 +927,80 @@ class EnvironmentVariablesTests(EnvironmentVariablesTestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(field, response.data)
         self.assertEqual(self.env_file.read_text(encoding="utf-8"), "# Base de datos\nDB_NAME=sgcub\nDB_PASSWORD=secreta\n")
+
+
+class EnvironmentRestartTests(EnvironmentVariablesTestCase):
+    def setUp(self):
+        super().setUp()
+        self.script = self.env_file.with_name("reiniciar_servicios.ps1")
+        self.script.write_text("", encoding="utf-8")
+        for target, value in (("IS_WINDOWS", True), ("restart_script", lambda: self.script)):
+            patcher = mock.patch(f"configuracion.environment.{target}", value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        run_patcher = mock.patch("configuracion.environment.subprocess.run")
+        self.run = run_patcher.start()
+        self.addCleanup(run_patcher.stop)
+
+    def finish(self, key=ACCESS_KEY):
+        return self.client.post(reverse("configuracion-claves-finalizar"), {"clave": key}, format="json")
+
+    def test_schedules_the_restart_outside_the_services(self):
+        response = self.finish()
+
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertIn("started_at", response.data)
+        create, run = (call.args[0] for call in self.run.call_args_list)
+        self.assertEqual(create[:4], ["schtasks", "/Create", "/TN", "SGCUB-reiniciar-servicios"])
+        self.assertIn(str(self.script), create[5])
+        self.assertEqual(create[create.index("/RU") + 1], "SYSTEM")
+        self.assertEqual(run, ["schtasks", "/Run", "/TN", "SGCUB-reiniciar-servicios"])
+        self.assertTrue(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.SERVICIOS_REINICIADOS).exists())
+
+    def test_wrong_key_does_not_restart(self):
+        self.assertEqual(self.finish(key="1111111111").status_code, 400)
+        self.run.assert_not_called()
+
+    def test_only_superusers(self):
+        self.client.force_authenticate(user=get_user_model().objects.create_user(username="operador"))
+
+        self.assertEqual(self.finish().status_code, 403)
+        self.run.assert_not_called()
+
+    def test_does_not_restart_during_a_backup(self):
+        EjecucionBackup.objects.create(origen=OrigenEjecucionChoices.MANUAL, ruta="C:/backups")
+
+        response = self.finish()
+
+        self.assertEqual(response.status_code, 409)
+        self.run.assert_not_called()
+
+    def test_reports_when_the_task_cannot_be_created(self):
+        self.run.side_effect = subprocess.CalledProcessError(1, "schtasks", stderr=b"Acceso denegado.")
+
+        response = self.finish()
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data["detail"], "No se pudo programar el reinicio de los servicios.")
+        self.assertFalse(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.SERVICIOS_REINICIADOS).exists())
+
+    def test_outside_windows_it_is_not_available(self):
+        with mock.patch("configuracion.environment.IS_WINDOWS", False):
+            response = self.finish()
+
+        self.assertEqual(response.status_code, 503)
+        self.run.assert_not_called()
+
+    def test_missing_script(self):
+        self.script.unlink()
+
+        self.assertEqual(self.finish().status_code, 503)
+        self.run.assert_not_called()
+
+    def test_status_returns_when_the_backend_started(self):
+        response = self.client.get(reverse("configuracion-claves-estado"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("started_at", response.data)
+        self.client.force_authenticate(user=get_user_model().objects.create_user(username="operador"))
+        self.assertEqual(self.client.get(reverse("configuracion-claves-estado")).status_code, 403)

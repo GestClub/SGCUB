@@ -16,8 +16,26 @@ from finanzas.services import create_configuration_version
 from padron.models import Categoria
 from usuarios.serializers import AuthorizerField
 
-from .backup import BACKUP_TASK, BackupError, BackupInProgress, backup_overview, restore_backup, start_backup
-from .environment import AccessDenied, AccessLocked, InvalidVariable, save_variable, validate_variable, verify_access_key
+from .backup import (
+    BACKUP_TASK,
+    BackupError,
+    BackupInProgress,
+    backup_in_progress,
+    backup_overview,
+    restore_backup,
+    start_backup,
+)
+from .environment import (
+    PROCESS_STARTED_AT,
+    AccessDenied,
+    AccessLocked,
+    InvalidVariable,
+    RestartUnavailable,
+    save_variable,
+    schedule_restart,
+    validate_variable,
+    verify_access_key,
+)
 from .models import ConfiguracionGeneral
 from .serializers import ConfiguracionGeneralSerializer, HistorialConfiguracionSerializer
 from .services import configuration_events, update_exempt_categories, update_general_configuration
@@ -208,6 +226,35 @@ def environment_save(request):
         detail={"variable": name},
     )
     return Response({"detail": "Guardado."})
+
+
+@extend_schema(tags=["Configuracion"], summary="Reiniciar los servicios para aplicar las variables de entorno")
+@api_view(["POST"])
+def environment_finish(request):
+    denied = check_environment_access(request)
+    if denied:
+        return denied
+    if backup_in_progress():
+        return Response({"detail": "Hay un backup en curso. Esperá a que termine."}, status=status.HTTP_409_CONFLICT)
+    try:
+        schedule_restart()
+    except RestartUnavailable as error:
+        return Response({"detail": str(error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    record_event(
+        ModuloAuditoriaChoices.CONFIGURACION,
+        AccionAuditoriaChoices.SERVICIOS_REINICIADOS,
+        "Reinicio de los servicios para aplicar las variables de entorno",
+        user=request.user,
+    )
+    return Response({"started_at": PROCESS_STARTED_AT}, status=status.HTTP_202_ACCEPTED)
+
+
+@extend_schema(tags=["Configuracion"], summary="Momento en que arrancó el backend")
+@api_view(["GET"])
+def environment_status(request):
+    if not request.user.is_superuser:
+        return Response({"detail": "No tenés permiso para esta acción."}, status=status.HTTP_403_FORBIDDEN)
+    return Response({"started_at": PROCESS_STARTED_AT})
 
 
 @extend_schema(tags=["Configuracion"], summary="Restaurar un backup")

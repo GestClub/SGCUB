@@ -1,11 +1,16 @@
+import logging
 import os
 import re
+import subprocess
 import threading
 from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.hashers import PBKDF2PasswordHasher
 from django.core.cache import cache
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 ACCESS_KEY_HASH = "pbkdf2_sha256$1000000$8xFBylHgNcSuQD77HTplor$0UDkL4zW8O3dDTbqVT0XCsliwOIL8syEqcMNKGlMWXw="
 MAX_FAILED_ATTEMPTS = 5
@@ -13,6 +18,10 @@ LOCKOUT_SECONDS = 15 * 60
 VARIABLE_NAME_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 MAX_NAME_LENGTH = 100
 MAX_VALUE_LENGTH = 4000
+IS_WINDOWS = os.name == "nt"
+RESTART_TASK_NAME = "SGCUB-reiniciar-servicios"
+SCHTASKS_TIMEOUT_SECONDS = 30
+PROCESS_STARTED_AT = timezone.now()
 
 _write_lock = threading.Lock()
 
@@ -26,6 +35,10 @@ class AccessLocked(Exception):
 
 
 class InvalidVariable(Exception):
+    pass
+
+
+class RestartUnavailable(Exception):
     pass
 
 
@@ -101,3 +114,27 @@ def _write_atomically(path, content):
         temporary.unlink(missing_ok=True)
         with open(path, "w", encoding="utf-8", newline="") as env_file:
             env_file.write(content)
+
+
+def restart_script():
+    return Path(settings.BASE_DIR).parent / "deploy" / "windows" / "reiniciar_servicios.ps1"
+
+
+def schedule_restart():
+    if not IS_WINDOWS:
+        raise RestartUnavailable("El reinicio automático solo funciona en la PC del club.")
+    script = restart_script()
+    if not script.is_file():
+        raise RestartUnavailable("No se encontró el script de reinicio de los servicios.")
+    command = f'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{script}"'
+    steps = [
+        ["schtasks", "/Create", "/TN", RESTART_TASK_NAME, "/TR", command,
+         "/SC", "ONCE", "/ST", "00:00", "/RU", "SYSTEM", "/RL", "HIGHEST", "/F"],
+        ["schtasks", "/Run", "/TN", RESTART_TASK_NAME],
+    ]
+    try:
+        for arguments in steps:
+            subprocess.run(arguments, check=True, capture_output=True, timeout=SCHTASKS_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.error("No se pudo programar el reinicio de los servicios: %s %s", error, getattr(error, "stderr", "") or "")
+        raise RestartUnavailable("No se pudo programar el reinicio de los servicios.") from error

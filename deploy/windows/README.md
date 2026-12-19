@@ -303,3 +303,13 @@ Con `RECEIPT_READER_PROVIDER=manual` los comprobantes no se leen automáticament
 ### Monitoreo
 - **Comunicaciones > WhatsApp** muestra la calidad del número, el límite diario de destinatarios, los mensajes de servicio usados en el mes (los primeros 1.000 son gratis) y el historial de envíos con su estado y tarifa.
 - Si la calidad baja a "Media" o "Baja", reducir los avisos masivos: Meta puede bajar el límite o pausar las plantillas.
+
+## 9. Variables del `.env` desde el sistema
+
+El usuario administrador puede agregar variables a `C:\sgcub\.env` o reemplazar su valor desde **Configuración → Backup → Agregar claves**, sin ir a la PC del club. Pide una clave, nunca muestra los valores guardados y bloquea el acceso por 15 minutos después de 5 claves incorrectas.
+
+Al tocar **Finalizar carga**, el backend registra en el Programador de tareas la tarea `SGCUB-reiniciar-servicios` (cuenta SYSTEM) y la lanza. Esa tarea corre `C:\sgcub\deploy\windows\reiniciar_servicios.ps1`, que reinicia `sgcub-backend` y `sgcub-qcluster` y deja anotado el resultado en `C:\tools\update_sgcub.log`. El reinicio corre por fuera de los servicios porque NSSM corta todos los procesos que lanza un servicio cuando ese servicio se detiene. No cambia el modo de inicio de los servicios ni toca la actualización nocturna. Si hay un backup en curso, el reinicio se rechaza.
+
+Requisitos: los servicios tienen que correr con la cuenta LocalSystem (lo que NSSM usa por defecto) para poder crear la tarea, y debe existir `C:\tools\`.
+
+En la misma pantalla, **Registros del sistema** muestra con la misma clave las últimas líneas de `errores.log`, `errores_qcluster.log`, `C:\tools\update_sgcub.log` y del archivo de arranque del frontend local dentro de `C:\sgcub\Frontend\SGCUB\dist\`.
