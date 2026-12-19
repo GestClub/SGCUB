@@ -303,3 +303,12 @@ Con `RECEIPT_READER_PROVIDER=manual` los comprobantes no se leen automáticament
 ### Monitoreo
 - **Comunicaciones > WhatsApp** muestra la calidad del número, el límite diario de destinatarios, los mensajes de servicio usados en el mes (los primeros 1.000 son gratis) y el historial de envíos con su estado y tarifa.
 - Si la calidad baja a "Media" o "Baja", reducir los avisos masivos: Meta puede bajar el límite o pausar las plantillas.
+
+## 8. Registro de errores
+
+Cuando una pantalla muestra un error 500, el detalle técnico queda guardado en la PC del club:
+
+* `C:\sgcub\Backend\logs\errores.log`: errores del backend (pedidos desde el sistema).
+* `C:\sgcub\Backend\logs\errores_qcluster.log`: errores de las tareas automáticas.
+
+Cada archivo se rota al llegar a 5 MB y se guardan los últimos tres. Para usar otra carpeta, definir `LOG_DIR` en `C:\sgcub\.env`.
