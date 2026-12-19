@@ -2,12 +2,12 @@ import { useEffect, useId, useState } from 'react'
 import ClearFiltersButton from '../shared/ClearFiltersButton'
 import FilterSelect from '../shared/FilterSelect'
 import TableSearchInput from '../shared/TableSearchInput'
+import { SEARCH_DELAY_MS } from '../../hooks/useRemoteSearch'
 import { FILTER_CLASS } from '../shared/listFilters'
 import { CUSTOM_PERIOD, PERIODS, actionsFor } from './filterParams'
 
 const LABEL_CLASS = 'w-20 shrink-0'
 const FIELD_WIDTH = 'sm:w-full'
-const SEARCH_DELAY_MS = 400
 
 function FilterGroup({ title, children }) {
   const id = useId()

@@ -139,9 +139,16 @@ function SocioForm() {
     enfocarCampo('dni')
   }
 
-  const seleccionarPersona = (persona) => {
+  const seleccionarPersona = async (resultado) => {
+    let persona
+    try {
+      persona = await busqueda.seleccionar(resultado)
+    } catch (requestError) {
+      console.error('Error al cargar la persona:', requestError)
+      setErrores((actuales) => ({ ...actuales, dni: 'No se pudieron cargar los datos de la persona. Probá de nuevo.' }))
+      return
+    }
     setPersonaEncontrada(persona)
-    busqueda.setAbiertas(false)
     setFormulario(socioAFormulario(persona))
     limpiarErroresPersona()
   }

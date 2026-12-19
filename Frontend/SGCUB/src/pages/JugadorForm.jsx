@@ -322,10 +322,17 @@ function JugadorForm() {
     setTimeout(() => enfocarCampo('dni'))
   }
 
-  const seleccionarPersona = (persona) => {
+  const seleccionarPersona = async (resultado) => {
+    let persona
+    try {
+      persona = await busqueda.seleccionar(resultado)
+    } catch (requestError) {
+      console.error('Error al cargar la persona:', requestError)
+      setErrores((actuales) => ({ ...actuales, dni: 'No se pudieron cargar los datos de la persona. Probá de nuevo.' }))
+      return
+    }
     const socio = socios.find((s) => String(s.socio_id) === String(persona.perfiles?.socio_id))
     setPersonaEncontrada(persona)
-    busqueda.setAbiertas(false)
     setFormulario((actual) => ({
       ...actual,
       ...socioAFormulario({ ...persona, estado_administrativo: socio?.estado_administrativo }),

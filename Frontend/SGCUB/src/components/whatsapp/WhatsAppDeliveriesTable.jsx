@@ -31,7 +31,7 @@ export default function WhatsAppDeliveriesTable({ envios, isLoading, loadError, 
   })), [envios, loadError])
 
   const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase()
+    const query = search.trim()
     return envios.filter((envio) => (
       (stateFilter === 'TODOS' || envio.estado === stateFilter)
       && (!query || matchesDelivery(envio, query))
