@@ -8,8 +8,8 @@ const FILE_TYPES = {
   csv: { type: 'text/csv', fallback: 'auditoria.csv' },
 }
 
-export const getEventosAuditoria = async (params) => {
-  const response = await api.get(`${endpoint}eventos/`, { params })
+export const getEventosAuditoria = async (params, { signal } = {}) => {
+  const response = await api.get(`${endpoint}eventos/`, { params, signal })
   return response.data
 }
 

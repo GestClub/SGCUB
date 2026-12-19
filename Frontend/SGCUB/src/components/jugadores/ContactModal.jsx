@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Modal, Text } from '@mantine/core'
-import { api } from '../../api/conf'
+import { searchPersonasByDniPrefix } from '../../api/personas'
 import useBarrios from '../../hooks/useBarrios'
+import useRemoteSearch from '../../hooks/useRemoteSearch'
 import { TEXT_BUTTON_CLASS } from '../shared/textButton'
 import useLocalidades from '../../hooks/useLocalidades'
 import { PrimaryButton, SecondaryButton } from '../personas/tabs/parts'
@@ -32,7 +33,6 @@ const contactoVacio = {
 
 const MIN_DIGITOS_BUSQUEDA = 3
 const DIGITOS_DNI_COMPLETO = 7
-const DEMORA_BUSQUEDA_MS = 300
 
 const INPUT_BASE = 'w-full h-10 px-3 bg-surface-container-lowest rounded-lg text-base text-on-surface border focus:outline-none focus:ring-2 disabled:opacity-60 [&:is([readonly],[data-locked])]:bg-surface-container [&:is([readonly],[data-locked])]:text-on-surface-variant [&[data-locked]]:pointer-events-none'
 const inputClass = (invalid = false) => `${INPUT_BASE} ${invalid
@@ -102,9 +102,11 @@ export default function ContactModal({
   const editando = Boolean(contact)
   const [form, setForm] = useState(() => (editando ? contactoAFormulario(contact, domicilioTitular) : contactoVacio))
   const [saving, setSaving] = useState(false)
-  const [searching, setSearching] = useState(false)
-  const [coincidencias, setCoincidencias] = useState([])
   const [personaSeleccionada, setPersonaSeleccionada] = useState(editando ? contact.persona ?? null : null)
+  const { isSearching: searching, results: personaResults } = useRemoteSearch(form.dni, searchPersonasByDniPrefix, {
+    minLength: MIN_DIGITOS_BUSQUEDA,
+    enabled: !personaSeleccionada,
+  })
   const [tiposRelacion, setTiposRelacion] = useState(RELATIONS)
   const [fieldErrors, setFieldErrors] = useState({})
   const [editandoIdentidad, setEditandoIdentidad] = useState(false)
@@ -130,41 +132,15 @@ export default function ContactModal({
     })
   }, [tiposRelacion, form.relacion])
   const [error, setError] = useState('')
-  const ultimaBusqueda = useRef(0)
 
   const { localidades } = useLocalidades()
   const { barrios } = useBarrios(form.mismo_domicilio ? null : form.domicilio_localidad)
 
-  useEffect(() => {
-    const dni = form.dni.trim()
-    const dniTitular = String(domicilioTitular?.dni ?? '').trim()
-    const busquedaId = ++ultimaBusqueda.current
-    if (personaSeleccionada || dni.length < MIN_DIGITOS_BUSQUEDA) {
-      setCoincidencias([])
-      setSearching(false)
-      return undefined
-    }
-
-    setSearching(true)
-    const timer = setTimeout(async () => {
-      try {
-        const response = await api.get(`padron/persona/?dni_prefix=${encodeURIComponent(dni)}`)
-        if (busquedaId === ultimaBusqueda.current) {
-          const resultados = (response.data ?? []).filter(
-            (persona) => !dniTitular || String(persona.dni ?? '').trim() !== dniTitular,
-          )
-          setCoincidencias(resultados)
-        }
-      } catch (requestError) {
-        console.error('Error buscando persona', requestError)
-        if (busquedaId === ultimaBusqueda.current) setCoincidencias([])
-      } finally {
-        if (busquedaId === ultimaBusqueda.current) setSearching(false)
-      }
-    }, DEMORA_BUSQUEDA_MS)
-
-    return () => clearTimeout(timer)
-  }, [form.dni, personaSeleccionada, domicilioTitular?.dni])
+  const dniTitular = String(domicilioTitular?.dni ?? '').trim()
+  const coincidencias = useMemo(
+    () => personaResults.filter((persona) => !dniTitular || String(persona.dni ?? '').trim() !== dniTitular),
+    [personaResults, dniTitular],
+  )
 
   const change = (campo) => (event) => {
     const { type, checked, value } = event.target

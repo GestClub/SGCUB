@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { searchPersonas } from '../api/personas'
+import useRemoteSearch from './useRemoteSearch'
 
 const MIN_QUERY_LENGTH = 2
-const SEARCH_DELAY_MS = 300
-
-const EMPTY_RESPONSE = { term: '', results: [], error: null }
 
 const fullName = (persona) => `${persona.nombre ?? ''} ${persona.apellido ?? ''}`.trim() || 'Sin nombre'
 
@@ -36,46 +34,15 @@ export const toSearchResults = (personas) => personas.flatMap((persona) => {
   return results
 })
 
+const fetchSearchResults = async (term, options) => toSearchResults((await searchPersonas(term, options)) ?? [])
+
 function usePersonaSearch() {
   const [query, setQuery] = useState('')
-  const [response, setResponse] = useState(EMPTY_RESPONSE)
-
-  const term = query.trim()
-  const isActive = term.length >= MIN_QUERY_LENGTH
-  const isCurrent = isActive && response.term === term
-
-  useEffect(() => {
-    if (!isActive) return undefined
-
-    const controller = new AbortController()
-    const timer = setTimeout(async () => {
-      try {
-        const personas = await searchPersonas(term, { signal: controller.signal })
-        setResponse({ term, results: toSearchResults(personas ?? []), error: null })
-      } catch (requestError) {
-        if (controller.signal.aborted) return
-        console.error('Error al buscar personas:', requestError)
-        setResponse({ term, results: [], error: requestError })
-      }
-    }, SEARCH_DELAY_MS)
-
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [term, isActive])
+  const { isActive, isSearching, results, error } = useRemoteSearch(query, fetchSearchResults, { minLength: MIN_QUERY_LENGTH })
 
   const clear = useCallback(() => setQuery(''), [])
 
-  return {
-    query,
-    setQuery,
-    clear,
-    isActive,
-    isSearching: isActive && !isCurrent,
-    results: isCurrent ? response.results : [],
-    error: isCurrent ? response.error : null,
-  }
+  return { query, setQuery, clear, isActive, isSearching, results, error }
 }
 
 export default usePersonaSearch

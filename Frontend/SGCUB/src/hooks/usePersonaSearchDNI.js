@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { api } from '../api/conf'
+import { useCallback, useState } from 'react'
+import { searchPersonasByDniPrefix } from '../api/personas'
+import useRemoteSearch from './useRemoteSearch'
 
 const MIN_DIGITOS_BUSQUEDA = 5
-const DEMORA_BUSQUEDA_MS = 300
 
 const CAMPOS_EDITABLES_SOCIO = ['telefono', 'email']
 
@@ -15,45 +15,21 @@ export const campoBloqueadoPorSocio = (datosSocio, campo) => Boolean(datosSocio)
   && String(datosSocio[campo] ?? '').trim() !== ''
 
 function usePersonaSearchDNI({ habilitada }) {
-  const [coincidencias, setCoincidencias] = useState([])
-  const [buscando, setBuscando] = useState(false)
+  const [dni, setDni] = useState('')
   const [abiertas, setAbiertas] = useState(false)
-  const temporizador = useRef(null)
-  const ultimaBusqueda = useRef(0)
+  const { isSearching, results } = useRemoteSearch(dni, searchPersonasByDniPrefix, {
+    minLength: MIN_DIGITOS_BUSQUEDA,
+    enabled: habilitada,
+  })
 
-  useEffect(() => () => clearTimeout(temporizador.current), [])
-
-  const buscar = (dni) => {
-    clearTimeout(temporizador.current)
-    const busquedaId = ++ultimaBusqueda.current
+  const buscar = useCallback((value) => {
+    setDni(value)
     setAbiertas(true)
-    if (!habilitada || dni.length < MIN_DIGITOS_BUSQUEDA) {
-      setCoincidencias([])
-      setBuscando(false)
-      return
-    }
-    setBuscando(true)
-    temporizador.current = setTimeout(async () => {
-      try {
-        const response = await api.get(`padron/persona/?dni_prefix=${encodeURIComponent(dni)}`)
-        if (busquedaId === ultimaBusqueda.current) setCoincidencias(response.data ?? [])
-      } catch (requestError) {
-        console.error('Error al buscar persona:', requestError)
-        if (busquedaId === ultimaBusqueda.current) setCoincidencias([])
-      } finally {
-        if (busquedaId === ultimaBusqueda.current) setBuscando(false)
-      }
-    }, DEMORA_BUSQUEDA_MS)
-  }
+  }, [])
 
-  const limpiar = () => {
-    clearTimeout(temporizador.current)
-    ultimaBusqueda.current += 1
-    setCoincidencias([])
-    setBuscando(false)
-  }
+  const limpiar = useCallback(() => setDni(''), [])
 
-  return { coincidencias, buscando, abiertas, setAbiertas, buscar, limpiar }
+  return { coincidencias: results, buscando: isSearching, abiertas, setAbiertas, buscar, limpiar }
 }
 
 export default usePersonaSearchDNI
