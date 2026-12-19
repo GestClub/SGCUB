@@ -1,5 +1,6 @@
 from django.db import models as django_models, transaction
-from django.db.models import BooleanField, Count, Exists, ExpressionWrapper, OuterRef, Prefetch, ProtectedError, Q
+from django.db.models import BooleanField, Count, Exists, ExpressionWrapper, IntegerField, OuterRef, Prefetch, ProtectedError, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -372,11 +373,16 @@ def players_have_documentation(group_field):
     return ExpressionWrapper(Exists(has_photo) | Exists(has_doc), output_field=BooleanField())
 
 
+def count_subquery(queryset, field):
+    counts = queryset.filter(**{field: OuterRef("pk")}).order_by().values(field).annotate(total=Count("pk")).values("total")
+    return Coalesce(Subquery(counts, output_field=IntegerField()), 0)
+
+
 def _categories_with_counts():
     return Categoria.objects.annotate(
-        main_players_count=Count("jugadores", distinct=True),
-        secondary_players_count=Count("jugadores_secundarios", distinct=True),
-        cantidad_docentes=Count("docentes_categoria", distinct=True),
+        main_players_count=count_subquery(Jugador.objects.all(), "categoria"),
+        secondary_players_count=count_subquery(Jugador.objects.all(), "categoria_secundaria"),
+        cantidad_docentes=count_subquery(DocenteCategoria.objects.all(), "categoria"),
         tiene_documentacion=players_have_documentation("categoria"),
     )
 
@@ -821,11 +827,9 @@ def obra_social_detail(request, pk):
 
 def leagues_with_counts():
     return Liga.objects.annotate(
-        total_jugadores=Count("jugadores", distinct=True),
-        jugadores_visibles=Count(
-            "jugadores",
-            filter=Q(jugadores__socio__estado_administrativo__nombre=ESTADO_ADMINISTRATIVO_ACTIVO),
-            distinct=True,
+        total_jugadores=count_subquery(Jugador.objects.all(), "ligas"),
+        jugadores_visibles=count_subquery(
+            Jugador.objects.filter(socio__estado_administrativo__nombre=ESTADO_ADMINISTRATIVO_ACTIVO), "ligas"
         ),
         tiene_documentacion=players_have_documentation("ligas"),
     )
