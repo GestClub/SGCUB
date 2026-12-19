@@ -264,6 +264,8 @@ DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'sg
 EMAIL_TIMEOUT = int(os.environ.get('EMAIL_TIMEOUT', 15))
 EMAIL_SEND_INTERVAL = float(os.environ.get('EMAIL_SEND_INTERVAL', 1))
 
+ENV_FILE = Path(os.environ.get("ENV_FILE", BASE_DIR.parent / ".env"))
+UPDATE_LOG_FILE = Path(os.environ.get("UPDATE_LOG_FILE", r"C:\tools\update_sgcub.log"))
 LOG_DIR = Path(os.environ.get("LOG_DIR", BASE_DIR / "logs"))
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 ERROR_LOG_FILE = LOG_DIR / ("errores_qcluster.log" if "qcluster" in sys.argv else "errores.log")

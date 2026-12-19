@@ -54,6 +54,8 @@ ACTION_MODULES = {
         Accion.CATALOGO_ALTA,
         Accion.CATALOGO_MODIFICADO,
         Accion.CATALOGO_ELIMINADO,
+        Accion.VARIABLE_ENTORNO_GUARDADA,
+        Accion.SERVICIOS_REINICIADOS,
     ],
 }
 

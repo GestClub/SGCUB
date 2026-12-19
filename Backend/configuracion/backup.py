@@ -182,6 +182,11 @@ def mark_stale_backups_as_failed():
     ).update(exitosa=False, fecha_fin=timezone.now(), error="El backup se interrumpió antes de terminar.")
 
 
+def backup_in_progress():
+    mark_stale_backups_as_failed()
+    return EjecucionBackup.objects.filter(exitosa__isnull=True).exists()
+
+
 def start_backup(origin=OrigenEjecucionChoices.AUTOMATICA, user=None):
     mark_stale_backups_as_failed()
     with transaction.atomic():

@@ -10,16 +10,19 @@ from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import PBKDF2PasswordHasher
 from django.core import mail
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django_q.models import Schedule
 from rest_framework.test import APITestCase
 
+from auditoria.models import AccionAuditoriaChoices, EventoAuditoria
 from comunicaciones.services import build_email_message
 from documental.models import TipoDocumento
 from finanzas.delinquency import delinquency_report
@@ -39,6 +42,7 @@ from usuarios.testing import authorizer_id
 from padron.models import Categoria, Jugador, Localidad, Persona, Socio
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from .environment import ACCESS_KEY_HASH, log_sources
 from .backup import BACKUP_SUBFOLDER, BACKUP_TASK, BackupError, pg_dump_command, pg_restore_command, psql_command
 from .models import ConfiguracionGeneral, EjecucionBackup
 from .services import change_fields, configuration_events
@@ -780,3 +784,307 @@ class WhatsAppConfigurationTests(APITestCase):
                 response = self.save(**{field: value})
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(field, str(response.data))
+
+
+ACCESS_KEY = "3242232030"
+
+
+class AccessKeyHashTests(SimpleTestCase):
+    def test_real_hash_matches_access_key(self):
+        self.assertTrue(PBKDF2PasswordHasher().verify(ACCESS_KEY, ACCESS_KEY_HASH))
+        self.assertFalse(PBKDF2PasswordHasher().verify("0000000000", ACCESS_KEY_HASH))
+
+
+class EnvironmentVariablesTestCase(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.env_file = Path(folder.name) / ".env"
+        self.env_file.write_text("# Base de datos\nDB_NAME=sgcub\nDB_PASSWORD=secreta\n", encoding="utf-8")
+        settings_override = override_settings(ENV_FILE=self.env_file)
+        settings_override.enable()
+        self.addCleanup(settings_override.disable)
+        hash_patch = mock.patch(
+            "configuracion.environment.ACCESS_KEY_HASH", PBKDF2PasswordHasher().encode(ACCESS_KEY, "salt", iterations=1),
+        )
+        hash_patch.start()
+        self.addCleanup(hash_patch.stop)
+        self.admin = get_user_model().objects.create_user(username="admin", is_superuser=True)
+        self.client.force_authenticate(user=self.admin)
+
+
+class EnvironmentVariablesTests(EnvironmentVariablesTestCase):
+    def save(self, name, value, key=ACCESS_KEY):
+        return self.client.post(reverse("configuracion-claves"), {"clave": key, "nombre": name, "valor": value}, format="json")
+
+    def test_verify_accepts_the_key_and_rejects_others(self):
+        url = reverse("configuracion-claves-verificar")
+
+        self.assertEqual(self.client.post(url, {"clave": ACCESS_KEY}, format="json").status_code, 204)
+        response = self.client.post(url, {"clave": "1234"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("clave", response.data)
+
+    def test_adds_a_new_variable_at_the_end(self):
+        response = self.save("WHATSAPP_ACCESS_TOKEN", "abc=123 def")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data, {"detail": "Guardado."})
+        self.assertEqual(
+            self.env_file.read_text(encoding="utf-8"),
+            "# Base de datos\nDB_NAME=sgcub\nDB_PASSWORD=secreta\nWHATSAPP_ACCESS_TOKEN=abc=123 def\n",
+        )
+
+    def test_replaces_an_existing_variable_in_place(self):
+        response = self.save("DB_NAME", "otra")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.env_file.read_text(encoding="utf-8"), "# Base de datos\nDB_NAME=otra\nDB_PASSWORD=secreta\n")
+
+    def test_keeps_windows_line_endings_and_removes_duplicates(self):
+        self.env_file.write_bytes(b"DB_NAME=a\r\n#DB_NAME=comentada\r\nDB_NAME=b\r\n")
+
+        self.save("DB_NAME", "c")
+
+        self.assertEqual(self.env_file.read_bytes(), b"DB_NAME=c\r\n#DB_NAME=comentada\r\n")
+
+    def test_creates_the_file_if_missing(self):
+        self.env_file.unlink()
+
+        self.save("DEBUG", "False")
+
+        self.assertEqual(self.env_file.read_text(encoding="utf-8"), "DEBUG=False\n")
+
+    def test_never_returns_values(self):
+        response = self.save("DB_PASSWORD", "nueva")
+
+        self.assertNotIn("secreta", str(response.data))
+        self.assertNotIn("nueva", str(response.data))
+
+    def test_records_only_the_variable_name(self):
+        self.save("DB_PASSWORD", "nueva")
+
+        event = EventoAuditoria.objects.get(accion=AccionAuditoriaChoices.VARIABLE_ENTORNO_GUARDADA)
+        self.assertEqual(event.usuario, self.admin)
+        self.assertEqual(event.descripcion, "Variable de entorno DB_PASSWORD reemplazada")
+        self.assertNotIn("nueva", json.dumps([event.descripcion, event.detalle, event.cambios]))
+        self.assertEqual(config_changes(), [])
+
+    def test_wrong_key_does_not_write(self):
+        response = self.save("DB_NAME", "otra", key="1111111111")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("DB_NAME=sgcub", self.env_file.read_text(encoding="utf-8"))
+
+    def test_locks_after_five_wrong_keys(self):
+        for _ in range(5):
+            self.assertEqual(self.save("DB_NAME", "otra", key="1111111111").status_code, 400)
+
+        response = self.save("DB_NAME", "otra")
+
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("DB_NAME=sgcub", self.env_file.read_text(encoding="utf-8"))
+
+    def test_correct_key_resets_the_failures(self):
+        for _ in range(4):
+            self.save("DB_NAME", "otra", key="1111111111")
+        self.save("DB_NAME", "otra")
+        for _ in range(4):
+            self.save("DB_NAME", "otra", key="1111111111")
+
+        self.assertEqual(self.save("DB_NAME", "final").status_code, 200)
+
+    def test_only_superusers(self):
+        self.client.force_authenticate(user=get_user_model().objects.create_user(username="operador", is_staff=True))
+
+        response = self.save("DB_NAME", "otra")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("DB_NAME=sgcub", self.env_file.read_text(encoding="utf-8"))
+
+    def test_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+
+        self.assertEqual(self.save("DB_NAME", "otra").status_code, 401)
+
+    def test_validations(self):
+        cases = [
+            ("", "x", "nombre"),
+            ("db_name", "x", "nombre"),
+            ("1DB", "x", "nombre"),
+            ("DB NAME", "x", "nombre"),
+            ("DB_NAME", "", "valor"),
+            ("DB_NAME", "   ", "valor"),
+            ("DB_NAME", "a\nDEBUG=True", "valor"),
+            ("DB_NAME", "a\rb", "valor"),
+            ("DB_NAME", "x" * 4001, "valor"),
+        ]
+        for name, value, field in cases:
+            with self.subTest(name=name, value=value):
+                response = self.save(name, value)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.data)
+        self.assertEqual(self.env_file.read_text(encoding="utf-8"), "# Base de datos\nDB_NAME=sgcub\nDB_PASSWORD=secreta\n")
+
+
+class EnvironmentRestartTests(EnvironmentVariablesTestCase):
+    def setUp(self):
+        super().setUp()
+        self.script = self.env_file.with_name("reiniciar_servicios.ps1")
+        self.script.write_text("", encoding="utf-8")
+        for target, value in (("IS_WINDOWS", True), ("restart_script", lambda: self.script)):
+            patcher = mock.patch(f"configuracion.environment.{target}", value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        run_patcher = mock.patch("configuracion.environment.subprocess.run")
+        self.run = run_patcher.start()
+        self.addCleanup(run_patcher.stop)
+
+    def finish(self, key=ACCESS_KEY):
+        return self.client.post(reverse("configuracion-claves-finalizar"), {"clave": key}, format="json")
+
+    def test_schedules_the_restart_outside_the_services(self):
+        response = self.finish()
+
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertIn("started_at", response.data)
+        create, run = (call.args[0] for call in self.run.call_args_list)
+        self.assertEqual(create[:4], ["schtasks", "/Create", "/TN", "SGCUB-reiniciar-servicios"])
+        self.assertIn(str(self.script), create[5])
+        self.assertEqual(create[create.index("/RU") + 1], "SYSTEM")
+        self.assertEqual(run, ["schtasks", "/Run", "/TN", "SGCUB-reiniciar-servicios"])
+        self.assertTrue(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.SERVICIOS_REINICIADOS).exists())
+
+    def test_wrong_key_does_not_restart(self):
+        self.assertEqual(self.finish(key="1111111111").status_code, 400)
+        self.run.assert_not_called()
+
+    def test_only_superusers(self):
+        self.client.force_authenticate(user=get_user_model().objects.create_user(username="operador"))
+
+        self.assertEqual(self.finish().status_code, 403)
+        self.run.assert_not_called()
+
+    def test_does_not_restart_during_a_backup(self):
+        EjecucionBackup.objects.create(origen=OrigenEjecucionChoices.MANUAL, ruta="C:/backups")
+
+        response = self.finish()
+
+        self.assertEqual(response.status_code, 409)
+        self.run.assert_not_called()
+
+    def test_reports_when_the_task_cannot_be_created(self):
+        self.run.side_effect = subprocess.CalledProcessError(1, "schtasks", stderr=b"Acceso denegado.")
+
+        response = self.finish()
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data["detail"], "No se pudo programar el reinicio de los servicios.")
+        self.assertFalse(EventoAuditoria.objects.filter(accion=AccionAuditoriaChoices.SERVICIOS_REINICIADOS).exists())
+
+    def test_outside_windows_it_is_not_available(self):
+        with mock.patch("configuracion.environment.IS_WINDOWS", False):
+            response = self.finish()
+
+        self.assertEqual(response.status_code, 503)
+        self.run.assert_not_called()
+
+    def test_missing_script(self):
+        self.script.unlink()
+
+        self.assertEqual(self.finish().status_code, 503)
+        self.run.assert_not_called()
+
+    def test_status_returns_when_the_backend_started(self):
+        response = self.client.get(reverse("configuracion-claves-estado"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("started_at", response.data)
+        self.client.force_authenticate(user=get_user_model().objects.create_user(username="operador"))
+        self.assertEqual(self.client.get(reverse("configuracion-claves-estado")).status_code, 403)
+
+
+class SystemLogsTests(EnvironmentVariablesTestCase):
+    def setUp(self):
+        super().setUp()
+        self.folder = self.env_file.parent
+        self.sources = {
+            "frontend": self.folder / "index.html",
+            "backend": self.folder / "errores.log",
+            "qcluster": self.folder / "errores_qcluster.log",
+            "actualizacion": self.folder / "update_sgcub.log",
+        }
+        patcher = mock.patch(
+            "configuracion.environment.log_sources",
+            lambda: [(key, key.title(), path, key != "frontend") for key, path in self.sources.items()],
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def logs(self, key=ACCESS_KEY):
+        return self.client.post(reverse("configuracion-registros"), {"clave": key}, format="json")
+
+    def by_key(self, response):
+        return {entry["key"]: entry for entry in response.data["logs"]}
+
+    def test_returns_the_last_lines_of_each_file(self):
+        self.sources["backend"].write_text("".join(f"línea {number}\n" for number in range(1, 301)), encoding="utf-8")
+
+        response = self.logs()
+
+        self.assertEqual(response.status_code, 200, response.data)
+        backend = self.by_key(response)["backend"]
+        self.assertTrue(backend["exists"])
+        self.assertEqual(len(backend["lines"]), 200)
+        self.assertEqual((backend["lines"][0], backend["lines"][-1]), ("línea 101", "línea 300"))
+        self.assertIsNotNone(backend["modified_at"])
+
+    def test_missing_files_are_reported_without_error(self):
+        entry = self.by_key(self.logs())["qcluster"]
+
+        self.assertEqual((entry["exists"], entry["lines"], entry["modified_at"]), (False, [], None))
+
+    def test_reads_files_written_by_powershell(self):
+        self.sources["backend"].write_bytes("Compilación lista\r\n".encode("utf-16"))
+        self.sources["actualizacion"].write_bytes("Actualización completada.\r\n".encode("cp1252"))
+
+        logs = self.by_key(self.logs())
+
+        self.assertEqual(logs["backend"]["lines"], ["Compilación lista"])
+        self.assertEqual(logs["actualizacion"]["lines"], ["Actualización completada."])
+
+    def test_local_frontend_only_reports_when_it_was_built(self):
+        self.sources["frontend"].write_text("<!doctype html><script src=secreto.js></script>", encoding="utf-8")
+
+        frontend = self.by_key(self.logs())["frontend"]
+
+        self.assertTrue(frontend["date_only"])
+        self.assertTrue(frontend["exists"])
+        self.assertEqual(frontend["lines"], [])
+        self.assertIsNotNone(frontend["modified_at"])
+
+    def test_large_files_only_read_the_end(self):
+        with mock.patch("configuracion.environment.MAX_LOG_BYTES", 20):
+            self.sources["backend"].write_text("primera\nsegunda\ntercera\ncuarta\n", encoding="utf-8")
+
+            lines = self.by_key(self.logs())["backend"]["lines"]
+
+        self.assertEqual(lines, ["tercera", "cuarta"])
+
+    def test_requires_the_key(self):
+        self.assertEqual(self.logs(key="1111111111").status_code, 400)
+
+    def test_only_superusers(self):
+        self.client.force_authenticate(user=get_user_model().objects.create_user(username="operador"))
+
+        self.assertEqual(self.logs().status_code, 403)
+
+
+class LogSourcesTests(SimpleTestCase):
+    def test_local_frontend_is_the_dist_index(self):
+        sources = {key: path for key, _, path, _ in log_sources()}
+
+        self.assertEqual(sources["frontend"], Path(settings.BASE_DIR).parent / "Frontend" / "SGCUB" / "dist" / "index.html")
+        self.assertEqual(sources["actualizacion"], Path(settings.UPDATE_LOG_FILE))

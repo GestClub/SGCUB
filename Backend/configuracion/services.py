@@ -132,7 +132,11 @@ def record_catalog_update(section, label, before, after, field_labels, user=None
 
 
 def configuration_events(section=None):
-    events = EventoAuditoria.objects.filter(modulo=ModuloAuditoriaChoices.CONFIGURACION).select_related("usuario")
+    events = (
+        EventoAuditoria.objects.filter(modulo=ModuloAuditoriaChoices.CONFIGURACION)
+        .exclude(accion__in=[Accion.VARIABLE_ENTORNO_GUARDADA, Accion.SERVICIOS_REINICIADOS])
+        .select_related("usuario")
+    )
     return events.filter(detalle__seccion=section) if section else events
 
 

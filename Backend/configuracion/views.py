@@ -8,13 +8,35 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
+from auditoria.models import AccionAuditoriaChoices, ModuloAuditoriaChoices
+from auditoria.services import record_event
 from finanzas.models import ConfiguracionFinanciera, OrigenEjecucionChoices
 from finanzas.serializers import ConfiguracionFinancieraSerializer, VersionConfiguracionFinancieraSerializer
 from finanzas.services import create_configuration_version
 from padron.models import Categoria
 from usuarios.serializers import AuthorizerField
 
-from .backup import BACKUP_TASK, BackupError, BackupInProgress, backup_overview, restore_backup, start_backup
+from .backup import (
+    BACKUP_TASK,
+    BackupError,
+    BackupInProgress,
+    backup_in_progress,
+    backup_overview,
+    restore_backup,
+    start_backup,
+)
+from .environment import (
+    PROCESS_STARTED_AT,
+    AccessDenied,
+    AccessLocked,
+    InvalidVariable,
+    RestartUnavailable,
+    save_variable,
+    schedule_restart,
+    system_logs,
+    validate_variable,
+    verify_access_key,
+)
 from .models import ConfiguracionGeneral
 from .serializers import ConfiguracionGeneralSerializer, HistorialConfiguracionSerializer
 from .services import configuration_events, update_exempt_categories, update_general_configuration
@@ -163,6 +185,83 @@ def _as_bool(value):
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() in {"1", "true", "t", "si", "yes"}
+
+
+def check_environment_access(request):
+    if not request.user.is_superuser:
+        return Response({"detail": "No tenés permiso para esta acción."}, status=status.HTTP_403_FORBIDDEN)
+    try:
+        verify_access_key(request.user, request.data.get("clave"))
+    except AccessLocked as error:
+        return Response({"detail": str(error)}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+    except AccessDenied as error:
+        return Response({"clave": [str(error)]}, status=status.HTTP_400_BAD_REQUEST)
+    return None
+
+
+@extend_schema(tags=["Configuracion"], summary="Verificar la clave de variables de entorno")
+@api_view(["POST"])
+def environment_verify(request):
+    return check_environment_access(request) or Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Configuracion"], summary="Guardar una variable de entorno")
+@api_view(["POST"])
+def environment_save(request):
+    denied = check_environment_access(request)
+    if denied:
+        return denied
+    try:
+        name, value = validate_variable(request.data.get("nombre"), request.data.get("valor"))
+    except InvalidVariable as error:
+        return Response(error.args[0], status=status.HTTP_400_BAD_REQUEST)
+    try:
+        replaced = save_variable(name, value)
+    except OSError:
+        return Response({"detail": "No se pudo escribir el archivo .env."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    record_event(
+        ModuloAuditoriaChoices.CONFIGURACION,
+        AccionAuditoriaChoices.VARIABLE_ENTORNO_GUARDADA,
+        f"Variable de entorno {name} {'reemplazada' if replaced else 'agregada'}",
+        user=request.user,
+        detail={"variable": name},
+    )
+    return Response({"detail": "Guardado."})
+
+
+@extend_schema(tags=["Configuracion"], summary="Reiniciar los servicios para aplicar las variables de entorno")
+@api_view(["POST"])
+def environment_finish(request):
+    denied = check_environment_access(request)
+    if denied:
+        return denied
+    if backup_in_progress():
+        return Response({"detail": "Hay un backup en curso. Esperá a que termine."}, status=status.HTTP_409_CONFLICT)
+    try:
+        schedule_restart()
+    except RestartUnavailable as error:
+        return Response({"detail": str(error)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    record_event(
+        ModuloAuditoriaChoices.CONFIGURACION,
+        AccionAuditoriaChoices.SERVICIOS_REINICIADOS,
+        "Reinicio de los servicios para aplicar las variables de entorno",
+        user=request.user,
+    )
+    return Response({"started_at": PROCESS_STARTED_AT}, status=status.HTTP_202_ACCEPTED)
+
+
+@extend_schema(tags=["Configuracion"], summary="Momento en que arrancó el backend")
+@api_view(["GET"])
+def environment_status(request):
+    if not request.user.is_superuser:
+        return Response({"detail": "No tenés permiso para esta acción."}, status=status.HTTP_403_FORBIDDEN)
+    return Response({"started_at": PROCESS_STARTED_AT})
+
+
+@extend_schema(tags=["Configuracion"], summary="Registros del sistema")
+@api_view(["POST"])
+def environment_logs(request):
+    return check_environment_access(request) or Response({"logs": system_logs()})
 
 
 @extend_schema(tags=["Configuracion"], summary="Restaurar un backup")
