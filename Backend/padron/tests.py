@@ -214,6 +214,18 @@ class PadronViewTests(APITestCase):
         self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
         self.assertIn("dni", response.data)
 
+    def test_persona_post_rechaza_fecha_de_nacimiento_futura(self):
+        manana = (timezone.localdate() + timedelta(days=1)).isoformat()
+        response = self.create_persona({**self.datos_alta_persona(), "fecha_nacimiento": manana})
+        self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
+        self.assertIn("fecha_nacimiento", response.data)
+
+    def test_socio_post_rechaza_fecha_de_nacimiento_futura(self):
+        manana = (timezone.localdate() + timedelta(days=1)).isoformat()
+        response = self.create_socio({**self.datos_alta_persona(), **self.socio_data, "fecha_nacimiento": manana})
+        self.assertEqual(status.HTTP_400_BAD_REQUEST, response.status_code)
+        self.assertIn("fecha_nacimiento", response.data)
+
     def test_persona_post_campo_faltante(self):
         data = {"nombre": "Juan", "apellido": "Perez"}
         response = self.create_persona(data)
@@ -465,6 +477,30 @@ class PadronViewTests(APITestCase):
             response = self.client.get("/api/padron/socio/?vista=listado", format="json")
         self.assertEqual(5, len(response.data))
         self.assertEqual(len(uno.captured_queries), len(varios.captured_queries))
+
+    def test_socio_get_list_vista_opciones_devuelve_solo_datos_para_elegir(self):
+        socio = self.crear_socio_orm()
+        self.crear_jugador_orm()
+        with CaptureQueriesContext(connection) as consultas:
+            response = self.client.get("/api/padron/socio/?vista=opciones", format="json")
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(1, len(consultas.captured_queries))
+        fila = next(item for item in response.data if item["socio_id"] == socio.socio_id)
+        self.assertEqual({
+            "socio_id", "persona", "numero_socio", "nombre", "apellido", "dni", "email",
+            "estado_administrativo", "estado_administrativo_nombre", "es_jugador",
+        }, set(fila))
+        self.assertEqual(socio.persona.dni, fila["dni"])
+        self.assertFalse(fila["es_jugador"])
+        self.assertTrue(next(item for item in response.data if item["socio_id"] != socio.socio_id)["es_jugador"])
+
+    def test_docente_get_list_vista_opciones_devuelve_solo_datos_para_elegir(self):
+        docente = self.crear_docente_orm()
+        response = self.client.get("/api/padron/docente/?vista=opciones", format="json")
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        fila = next(item for item in response.data if item["docente_id"] == docente.docente_id)
+        self.assertEqual({"docente_id", "legajo", "persona_detalle", "estado_nombre", "asignaciones"}, set(fila))
+        self.assertEqual(docente.persona.dni, fila["persona_detalle"]["dni"])
 
     def test_socio_get_list_rechaza_vista_desconocida(self):
         response = self.client.get("/api/padron/socio/?vista=completa", format="json")
@@ -2489,6 +2525,16 @@ class PadronReportTests(APITestCase):
 
     def teacher(self, persona=None):
         return Docente.objects.create(persona=persona or self.person())
+
+    def test_future_birth_date_counts_as_missing_age_instead_of_failing(self):
+        member = self.member()
+        member.persona.fecha_nacimiento = date(self.today.year + 30, 1, 1)
+        member.persona.save(update_fields=["fecha_nacimiento"])
+        data = self.report()
+        row = next(item for item in data["people"] if item["persona_id"] == member.persona_id)
+        self.assertIsNone(row["age"])
+        self.assertEqual("sin_datos", row["age_range"])
+        self.assertEqual(1, data["kpis"]["missing"]["birth_date"])
 
     def report(self, **params):
         response = self.client.get(self.URL, params)

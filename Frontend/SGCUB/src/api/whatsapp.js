@@ -37,6 +37,11 @@ export const getWhatsAppReceipts = async () => {
   return response.data
 }
 
+export const getWhatsAppReceipt = async (id) => {
+  const response = await api.get(`${whatsappEndpoint}comprobantes/${id}/`)
+  return response.data
+}
+
 export const getPendingWhatsAppReceiptCount = async () => {
   const response = await api.get(`${whatsappEndpoint}comprobantes/pendientes/cantidad/`)
   return response.data

@@ -152,6 +152,8 @@ if os.environ.get('DB_HOST'):
             'PASSWORD': db_password,
             'HOST': os.environ.get('DB_HOST', 'db'),
             'PORT': os.environ.get('DB_PORT', '5432'),
+            'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', 60)),
+            'CONN_HEALTH_CHECKS': True,
         }
     }
 else:
@@ -264,6 +266,9 @@ EMAIL_SEND_INTERVAL = float(os.environ.get('EMAIL_SEND_INTERVAL', 1))
 
 ENV_FILE = Path(os.environ.get("ENV_FILE", BASE_DIR.parent / ".env"))
 UPDATE_LOG_FILE = Path(os.environ.get("UPDATE_LOG_FILE", r"C:\tools\update_sgcub.log"))
+LOG_DIR = Path(os.environ.get("LOG_DIR", BASE_DIR / "logs"))
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+ERROR_LOG_FILE = LOG_DIR / ("errores_qcluster.log" if "qcluster" in sys.argv else "errores.log")
 
 #Conf de logging
 LOGGING = {
@@ -271,13 +276,24 @@ LOGGING = {
     "disable_existing_loggers": False,
     "formatters": {
         "audit": {"format": "%(asctime)s [AUDITORIA] %(message)s"},
+        "error": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"},
     },
     "handlers": {
         "console": {"class": "logging.StreamHandler"},
         "audit_console": {"class": "logging.StreamHandler", "formatter": "audit"},
+        "error_file": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": ERROR_LOG_FILE,
+            "maxBytes": 5 * 1024 * 1024,
+            "backupCount": 3,
+            "encoding": "utf-8",
+            "delay": True,
+            "level": "ERROR",
+            "formatter": "error",
+        },
     },
     "root": {
-        "handlers": ["console"],
+        "handlers": ["console", "error_file"],
         "level": "INFO",
     },
     "loggers": {

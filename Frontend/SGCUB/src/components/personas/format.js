@@ -29,11 +29,7 @@ export const formatDate = (date) => {
   return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : date
 }
 
-export const formatDni = (dni) => {
-  if (!dni) return '—'
-  const numero = Number(dni)
-  return Number.isNaN(numero) ? dni : numero.toLocaleString('es-AR')
-}
+export { formatDni } from './dni'
 
 export const formatPhone = (phone) => {
   if (!phone) return '—'

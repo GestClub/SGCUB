@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { deactivateSocio, getSocios, postSocio, putSocio } from '../api/socios'
 import { CAJA_CHANGED_EVENT } from '../components/finanzas/cajaEvents'
+import { LIST_VIEW } from '../api/listView'
 
 function useSocio({ onlyMembers = false, view } = {}) {
   const [socios, setSocios] = useState([])
@@ -43,7 +44,7 @@ function useSocio({ onlyMembers = false, view } = {}) {
   }, [cargarSocios])
 
   useEffect(() => {
-    if (!view) return undefined
+    if (view !== LIST_VIEW) return undefined
     window.addEventListener(CAJA_CHANGED_EVENT, cargarSocios)
     return () => window.removeEventListener(CAJA_CHANGED_EVENT, cargarSocios)
   }, [view, cargarSocios])

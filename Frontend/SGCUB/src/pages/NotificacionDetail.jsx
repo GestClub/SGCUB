@@ -17,6 +17,7 @@ import StatusBadge from '../components/shared/StatusBadge'
 import TableMessageRow from '../components/shared/TableMessageRow'
 import TablePagination from '../components/shared/TablePagination'
 import TableSearchInput from '../components/shared/TableSearchInput'
+import { matchesSearch } from '../components/shared/search'
 import TableTabs from '../components/shared/TableTabs'
 import { DELIVERY_BADGES, NOTIFICATION_BADGES, deliveryCounts, deliveryDetail, stateBadge } from '../components/comunicaciones/deliveryStates'
 
@@ -121,15 +122,10 @@ export default function NotificacionDetail() {
   )
 
   const filteredEnvios = useMemo(() => {
-    const q = search.trim().toLowerCase()
+    const q = search.trim()
     return envios.filter((e) => {
       if (tab !== 'TODOS' && e.estado !== tab) return false
-      if (!q) return true
-      return (
-        (e.socio_nombre || '').toLowerCase().includes(q) ||
-        (e.socio_dni || '').toLowerCase().includes(q) ||
-        (e.destinatario_contacto || '').toLowerCase().includes(q)
-      )
+      return matchesSearch(q, [e.socio_nombre, e.socio_dni, e.destinatario_contacto])
     })
   }, [envios, tab, search])
 

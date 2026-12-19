@@ -16,7 +16,12 @@ from .client import WhatsAppError
 from .inbound import INBOUND_GROUPS_TASK
 from .models import CategoriaPlantilla, UsoPlantilla
 from .notices import NoticeError, notices_enabled, prepare_notice, send_notice
-from .serializers import ComprobanteTransferenciaSerializer, EnvioWhatsAppSerializer, PlantillaWhatsAppSerializer
+from .serializers import (
+    ComprobanteTransferenciaListSerializer,
+    ComprobanteTransferenciaSerializer,
+    EnvioWhatsAppSerializer,
+    PlantillaWhatsAppSerializer,
+)
 from .services import approved_template, integration_status, sync_templates, visible_templates
 from .webhook import handle_payload, verify_signature
 
@@ -209,7 +214,7 @@ def receipt_list(request):
     state = request.query_params.get("estado")
     if state:
         receipts = receipts.filter(estado__in=state.split(","))
-    return Response(ComprobanteTransferenciaSerializer(receipts[:RECEIPT_LIST_LIMIT], many=True).data)
+    return Response(ComprobanteTransferenciaListSerializer(receipts[:RECEIPT_LIST_LIMIT], many=True).data)
 
 
 @extend_schema(tags=["WhatsApp"], summary="Cantidad de comprobantes pendientes de aprobación")
