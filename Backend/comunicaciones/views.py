@@ -2,7 +2,7 @@ import logging
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiExample, extend_schema
@@ -13,7 +13,7 @@ from rest_framework.response import Response
 
 from configuracion.models import ConfiguracionGeneral
 from finanzas.pdf_utils import format_phone
-from padron.models import ESTADO_ADMINISTRATIVO_ACTIVO, Socio
+from padron.models import ESTADO_ADMINISTRATIVO_ACTIVO, Socio, VinculoFamiliar
 
 from .models import CanalNotificacion, EnvioNotificacion, EstadoNotificacion, Notificacion
 from .serializers import EnvioNotificacionSerializer, NotificacionSerializer
@@ -234,10 +234,12 @@ def opciones_comunicacion(request):
 @api_view(["GET", "POST"])
 def notificacion_list_create(request):
     if request.method == "GET":
+        envios = EnvioNotificacion.objects.select_related("socio__persona", "socio__jugador").prefetch_related(
+            Prefetch("socio__jugador__vinculos_familiares", queryset=VinculoFamiliar.objects.select_related("persona"))
+        ).order_by("pk")
         notificaciones = (
             Notificacion.objects.select_related("usuario")
-            .prefetch_related("envios__socio__persona")
-            .all()
+            .prefetch_related(Prefetch("envios", queryset=envios))
             .order_by("-fecha_creacion")
         )
         canal = request.query_params.get("canal")
