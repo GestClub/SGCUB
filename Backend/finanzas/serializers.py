@@ -919,6 +919,7 @@ class PausaCuotasSerializer(serializers.ModelSerializer):
             "motivo",
             "autorizado_por",
             "estado",
+            "en_proceso",
             "estado_actual",
             "descripcion",
             "fecha_creacion",

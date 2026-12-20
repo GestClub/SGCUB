@@ -35,7 +35,13 @@ from .models import (
 	PausaCuotas,
 	MedioPago,
 )
-from .cuota_pauses import PausaCuotasInvalidaError, create_pause, first_pausable_period, pause_preview, resume_pause
+from .cuota_pauses import (
+    PausaCuotasInvalidaError,
+    first_pausable_period,
+    pause_preview,
+    start_pause_async,
+    start_resume_async,
+)
 from .delinquency import ReporteMorosidadInvalidoError, delinquency_report, parse_delinquency_params
 from .delinquency_csv import delinquency_csv_filename, render_delinquency_csv
 from .delinquency_pdf import delinquency_filename, render_delinquency_pdf
@@ -1034,10 +1040,13 @@ def _pause_error(error):
 def cuota_pausa_list_create(request):
 	if request.method == "GET":
 		current_period = timezone.localdate().strftime("%Y-%m")
-		pauses = PausaCuotas.overlapping(current_period).order_by("periodo_desde", "pk")
+		pauses = (
+			PausaCuotas.overlapping(current_period) | PausaCuotas.objects.filter(en_proceso=True)
+		).distinct().order_by("periodo_desde", "pk")
 		return Response({
 			"pausas": PausaCuotasSerializer(pauses, many=True).data,
 			"primer_periodo": first_pausable_period(),
+			"en_proceso": PausaCuotas.objects.filter(en_proceso=True).exists(),
 		})
 
 	serializer = CreacionPausaCuotasSerializer(data=request.data)
@@ -1045,13 +1054,13 @@ def cuota_pausa_list_create(request):
 		return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 	data = serializer.validated_data
 	try:
-		pause, result = create_pause(
+		pause = start_pause_async(
 			data["modo"], data["periodo_desde"], data["cantidad_periodos"], data["aplicar_beneficios"],
 			data["motivo"], data["autorizado_por"], user=_current_user(request),
 		)
 	except PausaCuotasInvalidaError as error:
 		return _pause_error(error)
-	return Response({"pausa": PausaCuotasSerializer(pause).data, "resultado": result}, status=status.HTTP_201_CREATED)
+	return Response({"pausa": PausaCuotasSerializer(pause).data, "en_proceso": True}, status=status.HTTP_202_ACCEPTED)
 
 
 @extend_schema(tags=["Finanzas/Cuota"], request=VistaPreviaPausaCuotasSerializer, summary="Cuotas que cambiarían con una pausa")
@@ -1077,7 +1086,7 @@ def cuota_pausa_reanudar(request, pk):
 		return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 	data = serializer.validated_data
 	try:
-		pause, result = resume_pause(pk, data["periodo"], data["motivo"], data["autorizado_por"], user=_current_user(request))
+		pause = start_resume_async(pk, data["periodo"], data["motivo"], data["autorizado_por"], user=_current_user(request))
 	except PausaCuotasInvalidaError as error:
 		return _pause_error(error)
-	return Response({"pausa": PausaCuotasSerializer(pause).data, "resultado": result})
+	return Response({"pausa": PausaCuotasSerializer(pause).data, "en_proceso": True}, status=status.HTTP_202_ACCEPTED)

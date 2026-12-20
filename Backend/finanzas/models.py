@@ -751,6 +751,7 @@ class PausaCuotas(models.Model):
         choices=EstadoPausaCuotasChoices.choices,
         default=EstadoPausaCuotasChoices.VIGENTE,
     )
+    en_proceso = models.BooleanField(default=False)
     fecha_creacion = models.DateTimeField(default=timezone.now)
     usuario = models.ForeignKey(
         settings.AUTH_USER_MODEL,

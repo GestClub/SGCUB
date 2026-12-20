@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+from django_q.tasks import async_task
 
 from auditoria.models import AccionAuditoriaChoices as Accion
 from auditoria.services import audit_context
@@ -45,6 +46,8 @@ SOCIAL_ONLY_REASON = "Pausa de cuotas: se cobra solo la cuota social"
 RESUME_REASON = "Reanudación del cobro normal de cuotas"
 ADJUSTED_DISCOUNT_SUFFIX = " (ajustado por pausa de cuotas)"
 BENEFIT_CONCEPTS = (ConceptoItemChoices.BECA, ConceptoItemChoices.DESCUENTO_UNICO)
+APPLY_PAUSE_TASK = "finanzas.tasks.apply_pause_task"
+RESUME_PAUSE_TASK = "finanzas.tasks.apply_resume_task"
 
 
 def period_of(value):
@@ -225,8 +228,13 @@ def apply_pause(pause, user=None, today=None):
     return result
 
 
-@transaction.atomic
-def create_pause(mode, first_period, count, apply_benefits, reason, authorized_by, user=None, today=None):
+def _ensure_idle_pause():
+    if PausaCuotas.objects.filter(en_proceso=True).exists():
+        raise PausaCuotasInvalidaError("Ya hay una pausa o reanudación de cuotas en curso.")
+
+
+def _create_pause_record(mode, first_period, count, apply_benefits, reason, authorized_by, user, today, in_progress):
+    _ensure_idle_pause()
     validate_mode(mode)
     first_period = period_of(first_period)
     last = pause_range(first_period, count, today)
@@ -238,6 +246,7 @@ def create_pause(mode, first_period, count, apply_benefits, reason, authorized_b
         motivo=reason[:200],
         autorizado_por=authorizer_name(authorized_by),
         usuario=user,
+        en_proceso=in_progress,
     )
     event = record_transaction(
         Accion.PAUSA_CUOTAS_CREADA,
@@ -248,9 +257,27 @@ def create_pause(mode, first_period, count, apply_benefits, reason, authorized_b
         entity=pause_entity(pause),
         detail={"pausa_cuotas_id": pause.pk, "modo": pause.modo, "desde": pause.periodo_desde, "hasta": pause.periodo_hasta},
     )
+    return pause, event
+
+
+@transaction.atomic
+def create_pause(mode, first_period, count, apply_benefits, reason, authorized_by, user=None, today=None):
+    pause, event = _create_pause_record(
+        mode, first_period, count, apply_benefits, reason, authorized_by, user, today, in_progress=False,
+    )
     with audit_context(cause=event):
         result = apply_pause(pause, user, today)
     return pause, result
+
+
+@transaction.atomic
+def start_pause_async(mode, first_period, count, apply_benefits, reason, authorized_by, user=None, today=None):
+    pause, event = _create_pause_record(
+        mode, first_period, count, apply_benefits, reason, authorized_by, user, today, in_progress=True,
+    )
+    user_id = user.pk if user else None
+    transaction.on_commit(lambda: async_task(APPLY_PAUSE_TASK, pause.pk, event.pk, user_id))
+    return pause
 
 
 def restore_item(item):
@@ -298,10 +325,9 @@ def lock_pause(pause_id):
     return PausaCuotas.objects.select_for_update().get(pk=pause_id)
 
 
-@transaction.atomic
-def resume_pause(pause_id, resume_period, reason, authorized_by, user=None, today=None):
-    """Charging goes back to normal from `resume_period` on; earlier periods of the pause stay as they were."""
+def _resume_pause_record(pause_id, resume_period, reason, authorized_by, user, today, in_progress):
     today = today or timezone.localdate()
+    _ensure_idle_pause()
     pause = lock_pause(pause_id)
     if pause.estado != EstadoPausaCuotasChoices.VIGENTE:
         raise PausaCuotasInvalidaError("La pausa ya fue cancelada.")
@@ -314,6 +340,7 @@ def resume_pause(pause_id, resume_period, reason, authorized_by, user=None, toda
         pause.estado = EstadoPausaCuotasChoices.CANCELADA
     else:
         pause.periodo_hasta = previous_period(resume_period)
+    pause.en_proceso = in_progress
     pause.fecha_reanudacion = timezone.now()
     pause.motivo_reanudacion = reason[:200]
     pause.reanudado_por = authorizer_name(authorized_by)
@@ -328,9 +355,30 @@ def resume_pause(pause_id, resume_period, reason, authorized_by, user=None, toda
         entity=pause_entity(pause),
         detail={"pausa_cuotas_id": pause.pk, "desde": resume_period, "hasta_anterior": previous_last},
     )
+    return pause, resume_period, previous_last, event, today
+
+
+@transaction.atomic
+def resume_pause(pause_id, resume_period, reason, authorized_by, user=None, today=None):
+    """Charging goes back to normal from `resume_period` on; earlier periods of the pause stay as they were."""
+    pause, resume_period, previous_last, event, today = _resume_pause_record(
+        pause_id, resume_period, reason, authorized_by, user, today, in_progress=False,
+    )
     with audit_context(cause=event):
         result = restore_periods(pause, resume_period, previous_last, user, today)
     return pause, result
+
+
+@transaction.atomic
+def start_resume_async(pause_id, resume_period, reason, authorized_by, user=None, today=None):
+    pause, resume_period, previous_last, event, _ = _resume_pause_record(
+        pause_id, resume_period, reason, authorized_by, user, today, in_progress=True,
+    )
+    user_id = user.pk if user else None
+    transaction.on_commit(
+        lambda: async_task(RESUME_PAUSE_TASK, pause.pk, resume_period, previous_last, event.pk, user_id),
+    )
+    return pause
 
 
 def pause_status(pause, today=None):
