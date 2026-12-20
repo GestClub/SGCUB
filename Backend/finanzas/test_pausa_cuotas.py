@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -9,7 +10,8 @@ from rest_framework.test import APITestCase
 from auditoria.models import AccionAuditoriaChoices, EventoAuditoria
 from usuarios.testing import authorizer_id
 
-from .cuota_pauses import PausaCuotasInvalidaError, create_pause, pause_preview, resume_pause
+from .cuota_pauses import APPLY_PAUSE_TASK, RESUME_PAUSE_TASK, PausaCuotasInvalidaError, create_pause, pause_preview, resume_pause
+from .tasks import apply_pause_task, apply_resume_task
 from .models import (
 	Beca,
 	ConfiguracionFinanciera,
@@ -281,23 +283,38 @@ class PauseEndpointTests(APITestCase):
 		self.assertEqual(preview.status_code, 200, preview.data)
 		self.assertEqual(preview.data["cuotas_modificadas"], 2)
 
-		created = self.client.post(reverse("cuota-pausa-list"), self.datos(), format="json")
-		self.assertEqual(created.status_code, 201, created.data)
+		with mock.patch("finanzas.cuota_pauses.async_task") as async_mock:
+			with self.captureOnCommitCallbacks(execute=True):
+				created = self.client.post(reverse("cuota-pausa-list"), self.datos(), format="json")
+		self.assertEqual(created.status_code, 202, created.data)
+		self.assertTrue(created.data["en_proceso"])
 		self.assertEqual(created.data["pausa"]["periodo_hasta"], "2027-02")
 		self.assertEqual(created.data["pausa"]["autorizado_por"], "Ana Tesorera")
-		self.assertEqual(created.data["resultado"]["cuotas_modificadas"], 2)
+		async_mock.assert_called_once()
+		self.assertEqual(async_mock.call_args.args[0], APPLY_PAUSE_TASK)
+
+		apply_result = apply_pause_task(*async_mock.call_args.args[1:])
+		self.assertEqual(apply_result["cuotas_modificadas"], 2)
 
 		listed = self.client.get(reverse("cuota-pausa-list"))
+		self.assertFalse(listed.data["en_proceso"])
 		self.assertEqual([pause["pausa_cuotas_id"] for pause in listed.data["pausas"]], [created.data["pausa"]["pausa_cuotas_id"]])
 		self.assertIn("primer_periodo", listed.data)
 
-		resumed = self.client.post(
-			reverse("cuota-pausa-reanudar", args=[created.data["pausa"]["pausa_cuotas_id"]]),
-			{"periodo": "2027-01", "motivo": "Se suspende", "autorizado_por": authorizer_id("Ana Tesorera")},
-			format="json",
-		)
-		self.assertEqual(resumed.status_code, 200, resumed.data)
+		with mock.patch("finanzas.cuota_pauses.async_task") as async_mock:
+			with self.captureOnCommitCallbacks(execute=True):
+				resumed = self.client.post(
+					reverse("cuota-pausa-reanudar", args=[created.data["pausa"]["pausa_cuotas_id"]]),
+					{"periodo": "2027-01", "motivo": "Se suspende", "autorizado_por": authorizer_id("Ana Tesorera")},
+					format="json",
+				)
+		self.assertEqual(resumed.status_code, 202, resumed.data)
+		self.assertTrue(resumed.data["en_proceso"])
 		self.assertEqual(resumed.data["pausa"]["estado"], EstadoPausaCuotasChoices.CANCELADA)
+		async_mock.assert_called_once()
+		self.assertEqual(async_mock.call_args.args[0], RESUME_PAUSE_TASK)
+
+		apply_resume_task(*async_mock.call_args.args[1:])
 		self.assertEqual(self.client.get(reverse("cuota-pausa-list")).data["pausas"], [])
 
 	def test_invalid_period_is_rejected(self):

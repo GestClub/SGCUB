@@ -629,3 +629,42 @@ def send_scheduled_due_reminders(today=None):
 
     return {"avisos_enviados": enviados, "cuotas_impagas": len(cuotas_impagas)}
 
+
+def _pause_context(event_id, user_id):
+    from django.contrib.auth import get_user_model
+    from auditoria.models import EventoAuditoria
+
+    event = EventoAuditoria.objects.filter(pk=event_id).first() if event_id else None
+    user = get_user_model().objects.filter(pk=user_id).first() if user_id else None
+    return event, user
+
+
+def apply_pause_task(pause_id, event_id=None, user_id=None):
+    from django.db import transaction
+    from auditoria.services import audit_context
+    from .cuota_pauses import apply_pause
+
+    event, user = _pause_context(event_id, user_id)
+    try:
+        with transaction.atomic():
+            pause = PausaCuotas.objects.select_for_update().get(pk=pause_id)
+            with audit_context(cause=event):
+                return apply_pause(pause, user)
+    finally:
+        PausaCuotas.objects.filter(pk=pause_id).update(en_proceso=False)
+
+
+def apply_resume_task(pause_id, resume_period, previous_last, event_id=None, user_id=None):
+    from django.db import transaction
+    from auditoria.services import audit_context
+    from .cuota_pauses import restore_periods
+
+    event, user = _pause_context(event_id, user_id)
+    try:
+        with transaction.atomic():
+            pause = PausaCuotas.objects.select_for_update().get(pk=pause_id)
+            with audit_context(cause=event):
+                return restore_periods(pause, resume_period, previous_last, user)
+    finally:
+        PausaCuotas.objects.filter(pk=pause_id).update(en_proceso=False)
+

@@ -78,7 +78,20 @@ function PreviewSummary({ preview, mode }) {
   )
 }
 
-function PauseResult({ pause, result }) {
+function PauseResult({ pause, result, inProgress }) {
+  if (inProgress || !result) {
+    return (
+      <div className="flex items-start gap-2 text-base text-on-surface">
+        <span className="material-symbols-outlined shrink-0 text-primary" style={{ fontSize: 20 }} aria-hidden="true">schedule</span>
+        <div className="flex flex-col gap-1">
+          <p>Pausa programada: <strong>{pause.descripcion}</strong>.</p>
+          <p className="text-sm text-on-surface-variant">
+            Se está aplicando en segundo plano. Podés cerrar esta ventana y seguir operando; la pantalla se actualizará al finalizar.
+          </p>
+        </div>
+      </div>
+    )
+  }
   const lines = [
     result.cuotas_modificadas > 0 && plural(result.cuotas_modificadas, 'cuota modificada', 'cuotas modificadas'),
     result.cuotas_saldadas > 0 && plural(result.cuotas_saldadas, 'cuota quedó saldada por sus descuentos', 'cuotas quedaron saldadas por sus descuentos'),
@@ -268,7 +281,7 @@ function PauseCuotasModal({ opened, firstPeriod, onClose, onPaused }) {
     <Modal opened={opened} onClose={close} title={<Text fw={700} size="xl">Pausar cuotas</Text>} centered size="lg">
       {done ? (
         <div className="flex flex-col gap-4">
-          <PauseResult pause={done.pausa} result={done.resultado} />
+          <PauseResult pause={done.pausa} result={done.resultado} inProgress={done.en_proceso} />
           <div className="flex justify-end pt-2">
             <button type="button" onClick={close} className={`${SUBMIT_BUTTON_CLASS} justify-center`}>Cerrar</button>
           </div>

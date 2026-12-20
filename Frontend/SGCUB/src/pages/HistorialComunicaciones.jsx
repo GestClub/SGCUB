@@ -190,7 +190,7 @@ export default function HistorialComunicaciones() {
           <PrimaryButton
             type="button"
             icon="send"
-            onClick={() => navigate(NEW_NOTICE_PATH)}
+            onClick={() => navigate(NEW_NOTICE_PATH, { state: { channel: 'MAIL' } })}
           >
             Nuevo envío
           </PrimaryButton>

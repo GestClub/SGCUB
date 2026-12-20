@@ -33,7 +33,7 @@ function Cuotas() {
   const [logRun, setLogRun] = useState(null)
   const [generateOpen, setGenerateOpen] = useState(false)
   const [pauseOpen, setPauseOpen] = useState(false)
-  const pauses = useCuotaPauses()
+  const pauses = useCuotaPauses(reload)
   const { showToast } = useToast()
 
   const reloadAll = () => {
@@ -43,7 +43,11 @@ function Cuotas() {
 
   const resumed = (cancelled) => {
     reloadAll()
-    showToast({ title: cancelled ? 'Se canceló la pausa de cuotas.' : 'Se reanudó el cobro normal de cuotas.' })
+    showToast({
+      title: cancelled
+        ? 'Se inició la cancelación de la pausa de cuotas.'
+        : 'Se inició la reanudación del cobro normal de cuotas.',
+    })
   }
 
   const changePeriod = (value) => setSearchParams((current) => {
@@ -68,16 +72,20 @@ function Cuotas() {
         title="Cuotas"
         actions={(
           <div className="flex flex-wrap gap-2">
-            <SecondaryButton icon="pause_circle" onClick={() => setPauseOpen(true)} disabled={!pauses.firstPeriod}>
+            <SecondaryButton
+              icon="pause_circle"
+              onClick={() => setPauseOpen(true)}
+              disabled={!pauses.firstPeriod || pauses.inProgress}
+            >
               Pausar cuotas
             </SecondaryButton>
-            <SecondaryButton icon="request_quote" onClick={() => setGenerateOpen(true)}>
+            <SecondaryButton icon="request_quote" onClick={() => setGenerateOpen(true)} disabled={pauses.inProgress}>
               Generar cuotas
             </SecondaryButton>
           </div>
         )}
       />
-      <CuotaPauseNotice pauses={pauses.pauses} firstPeriod={pauses.firstPeriod} onResumed={resumed} />
+      <CuotaPauseNotice pauses={pauses.pauses} firstPeriod={pauses.firstPeriod} inProgress={pauses.inProgress} onResumed={resumed} />
       <SectionDivider actions={<PeriodSelector value={period} onChange={changePeriod} />}>
         Resumen mensual
       </SectionDivider>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { getCategorias } from '../api/categorias'
 import { getNoticeRecipients, getNoticeTypes } from '../api/comunicaciones'
 import { getLigas } from '../api/ligas'
@@ -159,8 +160,10 @@ function AnnouncementComposer({ channel, model, text, onTextChange, subject, onS
 }
 
 export default function NuevoEnvio() {
+  const { state } = useLocation()
+  const initialChannel = CHANNELS.some((item) => item.value === state?.channel) ? state.channel : null
   const catalogs = useCatalogs()
-  const [channel, setChannel] = useState(null)
+  const [channel, setChannel] = useState(initialChannel)
   const [usage, setUsage] = useState(null)
   const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [selected, setSelected] = useState(() => new Map())

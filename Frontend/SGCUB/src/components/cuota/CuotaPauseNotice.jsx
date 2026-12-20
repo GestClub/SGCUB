@@ -108,7 +108,26 @@ function ResumeForm({ pause, firstPeriod, onDone, onCancel }) {
   )
 }
 
-function CuotaPauseNotice({ pauses, firstPeriod, onResumed }) {
+function processingCopy(pause) {
+  if (pause.estado_actual === 'Cancelada') {
+    return {
+      title: 'Procesando cancelación de pausa de cuotas:',
+      detail: 'Restableciendo el cobro normal en segundo plano. Esta pantalla se refrescará al finalizar.',
+    }
+  }
+  if (pause.fecha_reanudacion) {
+    return {
+      title: 'Procesando reanudación de cuotas:',
+      detail: 'Restableciendo el cobro normal en segundo plano. Esta pantalla se refrescará al finalizar.',
+    }
+  }
+  return {
+    title: 'Procesando pausa de cuotas:',
+    detail: 'Actualizando cuotas en segundo plano. Esta pantalla se refrescará al finalizar.',
+  }
+}
+
+function CuotaPauseNotice({ pauses, firstPeriod, inProgress, onResumed }) {
   const [resuming, setResuming] = useState(null)
   if (!pauses?.length) return null
 
@@ -119,22 +138,43 @@ function CuotaPauseNotice({ pauses, firstPeriod, onResumed }) {
 
   return (
     <>
-      {pauses.map((pause) => (
-        <div
-          key={pause.pausa_cuotas_id}
-          className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-primary/5 border border-primary/30 rounded-md text-on-surface"
-          role="status"
-        >
-          <span className="material-symbols-outlined text-[20px] shrink-0 text-primary" aria-hidden="true">pause_circle</span>
-          <div className="flex-1 flex flex-col gap-0.5 text-base">
-            <p><strong>Pausa de cuotas {STATUS_LABELS[pause.estado_actual]?.toLowerCase() ?? ''}:</strong> {pause.descripcion}.</p>
-            <p className="text-sm text-on-surface-variant">Motivo: "{pause.motivo}" · Autorizó: {pause.autorizado_por || '—'}</p>
+      {pauses.map((pause) => {
+        const processing = pause.en_proceso ? processingCopy(pause) : null
+        return (
+          <div
+            key={pause.pausa_cuotas_id}
+            className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-primary/5 border border-primary/30 rounded-md text-on-surface"
+            role="status"
+          >
+            <span
+              className={`material-symbols-outlined text-[20px] shrink-0 text-primary ${pause.en_proceso ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            >
+              {pause.en_proceso ? 'progress_activity' : 'pause_circle'}
+            </span>
+            <div className="flex-1 flex flex-col gap-0.5 text-base">
+              <p>
+                <strong>
+                  {processing
+                    ? processing.title
+                    : `Pausa de cuotas ${STATUS_LABELS[pause.estado_actual]?.toLowerCase() ?? ''}:`}
+                </strong>{' '}
+                {pause.descripcion}.
+              </p>
+              <p className="text-sm text-on-surface-variant">
+                {processing
+                  ? processing.detail
+                  : `Motivo: "${pause.motivo}" · Autorizó: ${pause.autorizado_por || '—'}`}
+              </p>
+            </div>
+            {!pause.en_proceso && resumeOptions(pause, firstPeriod).length > 0 && (
+              <SecondaryButton icon="play_circle" onClick={() => setResuming(pause)} disabled={inProgress}>
+                Reanudar cobro normal
+              </SecondaryButton>
+            )}
           </div>
-          {resumeOptions(pause, firstPeriod).length > 0 && (
-            <SecondaryButton icon="play_circle" onClick={() => setResuming(pause)}>Reanudar cobro normal</SecondaryButton>
-          )}
-        </div>
-      ))}
+        )
+      })}
       <Modal
         opened={Boolean(resuming)}
         onClose={() => setResuming(null)}
