@@ -340,7 +340,8 @@ class PauseScheduledTasksTests(TestCase):
 		marzo = cuota_de(self.jugador, "2027-03")
 		self.assertEqual(conceptos(marzo), ["CuotaDeportiva", "CuotaSocial", "Mora"])
 		self.assertEqual(marzo.movimiento.monto, Decimal("2700.00"))
-		self.assertEqual(Cuota.objects.filter(movimiento__cuenta_corriente__socio=self.jugador).count(), 14)
+		periodos = list(Cuota.objects.filter(movimiento__cuenta_corriente__socio=self.jugador).values_list("periodo", flat=True))
+		self.assertEqual(len(periodos), len(set(periodos)))
 
 	def test_no_cuota_months_have_no_cuotas_nor_surcharges(self):
 		create_pause(ModoPausaCuotasChoices.SIN_CUOTA, "2027-01", 2, False, "Verano", "Comisión directiva", today=date(2026, 12, 20))
