@@ -1,11 +1,17 @@
+import subprocess
 from datetime import date, timedelta
 from decimal import Decimal
-from io import BytesIO
+from io import BytesIO, StringIO
+from unittest import skipUnless
+from unittest.mock import patch
 
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import SimpleTestCase
 
+from .receipt_readers import ReceiptReadError
 from .receipt_readers.extraction import extract_receipt
-from .receipt_readers.local import LocalReceiptReader
+from .receipt_readers.local import LocalReceiptReader, tesseract_command
 
 TODAY = date(2026, 12, 20)
 
@@ -110,8 +116,28 @@ def pdf_with_lines(lines):
     pdf = canvas.Canvas(buffer)
     for index, line in enumerate(lines):
         pdf.drawString(72, 760 - index * 18, line)
+    if not lines:
+        pdf.rect(72, 600, 200, 100, fill=1)
     pdf.save()
     return buffer.getvalue()
+
+
+def receipt_image(lines, dark=False):
+    from PIL import Image, ImageDraw, ImageFont
+
+    background, ink = ("black", "white") if dark else ("white", "black")
+    image = Image.new("RGB", (1080, 120 + 80 * len(lines)), background)
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=44)
+    for index, line in enumerate(lines):
+        draw.text((60, 60 + index * 80), line, fill=ink, font=font)
+    buffer = BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def tesseract_output(text, returncode=0, stderr=b""):
+    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=text.encode(), stderr=stderr)
 
 
 class LocalReceiptReaderTest(SimpleTestCase):
@@ -137,3 +163,86 @@ class LocalReceiptReaderTest(SimpleTestCase):
 
         self.assertFalse(data.is_receipt)
         self.assertIsNone(data.amount)
+
+
+@patch("whatsapp.receipt_readers.local.tesseract_command", return_value="tesseract")
+class LocalReceiptOcrTest(SimpleTestCase):
+    def read(self, file_bytes, mime_type="image/png"):
+        return LocalReceiptReader().read(file_bytes, mime_type)
+
+    def test_image_text_comes_from_tesseract_in_spanish_with_one_thread(self, _):
+        with patch("whatsapp.receipt_readers.local.subprocess.run", return_value=tesseract_output(BANK_RECEIPT)) as run:
+            data = self.read(receipt_image(["Comprobante"]))
+
+        command = run.call_args.args[0]
+        self.assertEqual((command[0], command[2:5]), ("tesseract", ["stdout", "-l", "spa"]))
+        self.assertEqual(run.call_args.kwargs["env"]["OMP_THREAD_LIMIT"], "1")
+        self.assertEqual((data.amount, data.operation_number, data.raw["source"]), (Decimal("8500.00"), "A-00012345", "ocr"))
+
+    def test_scanned_pdf_pages_go_through_ocr(self, _):
+        with patch("whatsapp.receipt_readers.local.subprocess.run", return_value=tesseract_output(BANK_RECEIPT)) as run:
+            data = self.read(pdf_with_lines([]), "application/pdf")
+
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual((data.amount, data.raw["source"]), (Decimal("8500.00"), "pdf_ocr"))
+
+    def test_without_tesseract_the_fields_stay_empty(self, command):
+        command.return_value = None
+        with patch("whatsapp.receipt_readers.local.subprocess.run") as run:
+            data = self.read(receipt_image(["Comprobante"]))
+
+        run.assert_not_called()
+        self.assertEqual((data.is_receipt, data.amount, data.raw["source"]), (False, None, "ocr_unavailable"))
+
+    def test_a_tesseract_error_leaves_the_fields_empty(self, _):
+        failed = tesseract_output("", returncode=1, stderr=b"Failed loading language 'spa'")
+        with patch("whatsapp.receipt_readers.local.subprocess.run", return_value=failed):
+            data = self.read(receipt_image(["Comprobante"]))
+
+        self.assertIsNone(data.amount)
+
+    def test_a_slow_reading_is_retried_later(self, _):
+        timeout = subprocess.TimeoutExpired(cmd="tesseract", timeout=60)
+        with patch("whatsapp.receipt_readers.local.subprocess.run", side_effect=timeout):
+            with self.assertRaises(ReceiptReadError):
+                self.read(receipt_image(["Comprobante"]))
+
+    def test_files_that_are_not_images_are_not_read(self, _):
+        with patch("whatsapp.receipt_readers.local.subprocess.run") as run:
+            data = self.read(b"not an image")
+
+        run.assert_not_called()
+        self.assertIsNone(data.amount)
+
+
+class CheckOcrCommandTest(SimpleTestCase):
+    def test_without_tesseract_the_command_fails(self):
+        with patch("whatsapp.management.commands.check_ocr.tesseract_command", return_value=None):
+            with self.assertRaises(CommandError):
+                call_command("check_ocr")
+
+    def test_missing_spanish_language_fails(self):
+        outputs = [tesseract_output("tesseract 5.3.0"), tesseract_output("List of available languages:\neng\nosd")]
+        with patch("whatsapp.management.commands.check_ocr.tesseract_command", return_value="tesseract"):
+            with patch("whatsapp.management.commands.check_ocr.run_tesseract", side_effect=outputs):
+                with self.assertRaisesMessage(CommandError, "spa"):
+                    call_command("check_ocr", stdout=StringIO())
+
+
+@skipUnless(tesseract_command(), "Tesseract no está instalado")
+class RealOcrTest(SimpleTestCase):
+    LINES = ["Transferencia realizada", "Fecha: 15/12/2026", "Importe: $ 8.500,00", "Nro. de comprobante: 55512345"]
+
+    def assert_read(self, file_bytes):
+        data = extract_receipt(LocalReceiptReader().read(file_bytes, "image/png").raw["text"], "local", "ocr", today=TODAY)
+
+        self.assertEqual(
+            (data.amount, data.operation_date, data.operation_number),
+            (Decimal("8500.00"), date(2026, 12, 15), "55512345"),
+        )
+
+    def test_light_screenshot(self):
+        self.assert_read(receipt_image(self.LINES))
+
+    def test_dark_mode_screenshot(self):
+        self.assert_read(receipt_image(self.LINES, dark=True))
