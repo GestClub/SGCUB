@@ -1,27 +1,26 @@
 import { useEffect, useState } from 'react'
-import { Modal, Text } from '@mantine/core'
+import { Modal, MultiSelect, Text } from '@mantine/core'
 import { createCuotaPause, previewCuotaPause } from '../../api/cuotas'
 import { getErrorMessage } from '../personas/format'
 import { claseInput } from '../socios/socioForm'
 import { Campo, SelectConFlecha } from '../socios/SocioFormFields'
 import { formatPeriod } from '../shared/periodFormat'
-import { AuthorizerSelect, NO_SPINNER_CLASS, OptionCard, SECONDARY_BUTTON_CLASS, SUBMIT_BUTTON_CLASS } from '../finanzas/formParts'
+import { AuthorizerSelect, OptionCard, SECONDARY_BUTTON_CLASS, SUBMIT_BUTTON_CLASS } from '../finanzas/formParts'
 import { formatCount, shiftPeriod } from './cuotaPeriod'
 
 const PAUSE_MODES = { SOCIAL_ONLY: 'SoloSocial', NO_CUOTA: 'SinCuota' }
 
-const START_OPTIONS = 12
-const MAX_PERIODS = 24
+const MONTH_OPTIONS = 12
 const REASON_MAX_LENGTH = 180
 const INDEFINITE = 'indefinida'
-const FIXED = 'periodos'
+const CHOSEN_MONTHS = 'meses'
 
 const INITIAL_FORM = {
   mode: PAUSE_MODES.SOCIAL_ONLY,
   applyBenefits: true,
+  duration: CHOSEN_MONTHS,
+  months: [],
   from: '',
-  duration: FIXED,
-  count: '2',
   reason: '',
   authorizer: '',
 }
@@ -30,12 +29,18 @@ const plural = (count, singular, pluralForm) => `${formatCount(count)} ${count =
 
 const rangeLabel = (from, to) => (to ? `de ${formatPeriod(from)} a ${formatPeriod(to)}` : `desde ${formatPeriod(from)}, sin fecha de fin`)
 
-const validCount = (form) => form.duration === INDEFINITE || (Number(form.count) >= 1 && Number(form.count) <= MAX_PERIODS)
+const areConsecutive = (months) => months.every((month, index) => index === 0 || shiftPeriod(months[index - 1], 1) === month)
+
+const monthsError = (form) => {
+  if (form.duration === INDEFINITE) return ''
+  if (!form.months.length) return 'Elegí al menos un mes.'
+  return areConsecutive(form.months) ? '' : 'Elegí meses seguidos, sin saltear ninguno.'
+}
 
 const pauseRequest = (form) => ({
   modo: form.mode,
-  periodo_desde: form.from,
-  cantidad_periodos: form.duration === INDEFINITE ? null : Number(form.count),
+  periodo_desde: form.duration === INDEFINITE ? form.from : form.months[0],
+  cantidad_periodos: form.duration === INDEFINITE ? null : form.months.length,
   aplicar_beneficios: form.mode === PAUSE_MODES.SOCIAL_ONLY && form.applyBenefits,
 })
 
@@ -98,8 +103,8 @@ function PauseForm({ firstPeriod, onDone, onCancel }) {
   const [saving, setSaving] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const set = (field) => (value) => setForm((current) => ({ ...current, [field]: value }))
-  const countIsValid = validCount(form)
-  const previewKey = countIsValid ? JSON.stringify(pauseRequest(form)) : ''
+  const periodsError = monthsError(form)
+  const previewKey = periodsError ? '' : JSON.stringify(pauseRequest(form))
 
   useEffect(() => {
     if (!previewKey) return undefined
@@ -112,7 +117,7 @@ function PauseForm({ firstPeriod, onDone, onCancel }) {
   }, [previewKey])
 
   const errors = {
-    count: countIsValid ? '' : `Indicá entre 1 y ${MAX_PERIODS} períodos.`,
+    months: periodsError,
     reason: form.reason.trim() ? '' : 'Indicá el motivo.',
     authorizer: form.authorizer ? '' : 'Elegí quién autoriza.',
   }
@@ -131,7 +136,7 @@ function PauseForm({ firstPeriod, onDone, onCancel }) {
     }
   }
 
-  const startOptions = Array.from({ length: START_OPTIONS }, (_, index) => shiftPeriod(firstPeriod, index))
+  const monthOptions = Array.from({ length: MONTH_OPTIONS }, (_, index) => shiftPeriod(firstPeriod, index))
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
@@ -171,18 +176,13 @@ function PauseForm({ firstPeriod, onDone, onCancel }) {
         </RadioGroup>
       )}
 
-      <Campo id="pause-from" label="Desde" requerido>
-        <SelectConFlecha id="pause-from" value={form.from} onChange={(event) => set('from')(event.target.value)}>
-          {startOptions.map((period) => <option key={period} value={period}>{formatPeriod(period)}</option>)}
-        </SelectConFlecha>
-      </Campo>
-
       <RadioGroup label="Duración">
         <OptionCard
-          icon="event_repeat"
-          title="Una cantidad de períodos"
-          selected={form.duration === FIXED}
-          onSelect={() => set('duration')(FIXED)}
+          icon="calendar_month"
+          title="Meses elegidos"
+          description="Elegí de la lista los meses en que se pausa el cobro."
+          selected={form.duration === CHOSEN_MONTHS}
+          onSelect={() => set('duration')(CHOSEN_MONTHS)}
         />
         <OptionCard
           icon="all_inclusive"
@@ -193,22 +193,28 @@ function PauseForm({ firstPeriod, onDone, onCancel }) {
         />
       </RadioGroup>
 
-      {form.duration === FIXED && (
-        <Campo id="pause-count" label="Cantidad de períodos" requerido error={errors.count}>
-          <input
-            id="pause-count"
-            type="number"
-            min={1}
-            max={MAX_PERIODS}
-            value={form.count}
-            onChange={(event) => set('count')(event.target.value)}
-            aria-invalid={Boolean(errors.count) || undefined}
-            className={claseInput(Boolean(errors.count), NO_SPINNER_CLASS)}
+      {form.duration === CHOSEN_MONTHS ? (
+        <Campo id="pause-months" label="Meses" requerido error={showErrors || form.months.length ? errors.months : ''}>
+          <MultiSelect
+            id="pause-months"
+            aria-label="Meses"
+            placeholder={form.months.length ? '' : 'Elegí los meses'}
+            data={monthOptions.map((period) => ({ value: period, label: formatPeriod(period) }))}
+            value={form.months}
+            onChange={(values) => set('months')([...values].sort())}
+            error={Boolean((showErrors || form.months.length) && errors.months)}
+            clearable
           />
+        </Campo>
+      ) : (
+        <Campo id="pause-from" label="Desde" requerido>
+          <SelectConFlecha id="pause-from" value={form.from} onChange={(event) => set('from')(event.target.value)}>
+            {monthOptions.map((period) => <option key={period} value={period}>{formatPeriod(period)}</option>)}
+          </SelectConFlecha>
         </Campo>
       )}
 
-      {countIsValid && <PreviewSummary preview={preview} mode={form.mode} />}
+      {!periodsError && <PreviewSummary preview={preview} mode={form.mode} />}
 
       <Campo
         id="pause-reason"
