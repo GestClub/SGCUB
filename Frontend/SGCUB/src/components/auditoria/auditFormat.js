@@ -24,6 +24,8 @@ export const ACTION_ICONS = {
   ConfiguracionVersionada: 'tune',
   ConfiguracionRevertida: 'history',
   ConfiguracionModificada: 'settings',
+  PausaCuotasCreada: 'pause_circle',
+  PausaCuotasReanudada: 'play_circle',
   CategoriaExencion: 'shield',
   CatalogoAlta: 'add_circle',
   CatalogoModificado: 'edit',
