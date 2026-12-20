@@ -12,6 +12,7 @@ from usuarios.testing import authorizer_id
 from .cuota_pauses import PausaCuotasInvalidaError, create_pause, pause_preview, resume_pause
 from .models import (
 	Beca,
+	ConfiguracionFinanciera,
 	Cuota,
 	EjecucionTareaCuota,
 	EstadoCuotaChoices,
@@ -28,7 +29,7 @@ from .services import (
 	refresh_scholarship_items,
 	settlement_imputations,
 )
-from .tasks import run_cuota_generation
+from .tasks import apply_scheduled_surcharges, generate_scheduled_cuotas, run_cuota_generation
 from .tests import crear_socio
 
 
@@ -310,3 +311,55 @@ class PauseEndpointTests(APITestCase):
 
 		self.assertEqual(response.status_code, 400)
 		self.assertIn("detail", response.data)
+
+
+class PauseScheduledTasksTests(TestCase):
+	def setUp(self):
+		configuracion = ConfiguracionFinanciera.load()
+		configuracion.valor_recargo_1 = Decimal("200.00")
+		configuracion.save()
+		self.jugador = crear_socio("84000001", con_jugador=True)
+		self.socio = crear_socio("84000002")
+		generate_scheduled_cuotas(today=date(2026, 12, 1))
+
+	def run_month(self, year, month):
+		generate_scheduled_cuotas(today=date(year, month, 1))
+		apply_scheduled_surcharges(today=date(year, month, 11))
+
+	def test_social_only_months_are_generated_and_surcharged_on_the_social_cuota(self):
+		create_pause(ModoPausaCuotasChoices.SOLO_SOCIAL, "2027-01", 2, True, "Verano", "Comisión directiva", today=date(2026, 12, 20))
+
+		for month in (1, 2, 3):
+			self.run_month(2027, month)
+
+		for periodo in ("2027-01", "2027-02"):
+			cuota = cuota_de(self.jugador, periodo)
+			self.assertEqual(conceptos(cuota), ["CuotaSocial", "Mora"])
+			self.assertEqual(cuota.movimiento.monto, Decimal("1200.00"))
+			self.assertIn(cuota.estado_cuota, (EstadoCuotaChoices.VENCIDA_1, EstadoCuotaChoices.VENCIDA_2))
+		marzo = cuota_de(self.jugador, "2027-03")
+		self.assertEqual(conceptos(marzo), ["CuotaDeportiva", "CuotaSocial", "Mora"])
+		self.assertEqual(marzo.movimiento.monto, Decimal("2700.00"))
+		self.assertEqual(Cuota.objects.filter(movimiento__cuenta_corriente__socio=self.jugador).count(), 14)
+
+	def test_no_cuota_months_have_no_cuotas_nor_surcharges(self):
+		create_pause(ModoPausaCuotasChoices.SIN_CUOTA, "2027-01", 2, False, "Verano", "Comisión directiva", today=date(2026, 12, 20))
+
+		for month in (1, 2, 3):
+			self.run_month(2027, month)
+
+		self.assertIsNone(cuota_de(self.jugador, "2027-01"))
+		self.assertIsNone(cuota_de(self.socio, "2027-02"))
+		self.assertTrue(EjecucionTareaCuota.objects.get(periodo="2027-02", tipo="Generacion").exitosa)
+		self.assertEqual(conceptos(cuota_de(self.socio, "2027-03")), ["CuotaSocial", "Mora"])
+
+	def test_settled_cuota_gets_no_surcharge(self):
+		enero = cuota_de(self.jugador, "2027-01")
+		assign_benefit(enero.pk, "Descuento", "MontoFijo", Decimal("1500.00"), date(2027, 1, 1), "Hermanos", authorized_by="Presidente")
+		create_pause(ModoPausaCuotasChoices.SOLO_SOCIAL, "2027-01", 2, True, "Verano", "Comisión directiva", today=date(2026, 12, 20))
+
+		self.run_month(2027, 1)
+
+		enero = cuota_de(self.jugador, "2027-01")
+		self.assertEqual(enero.estado_cuota, EstadoCuotaChoices.PAGA)
+		self.assertNotIn("Mora", conceptos(enero))
