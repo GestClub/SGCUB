@@ -47,6 +47,102 @@ TRX9F8E7D6C5
 """
 
 
+MERCADO_PAGO_PDF = """Comprobante de pago
+Lunes, 14 de diciembre de 2026, 14:43 hs.
+$ 16.48550
+Origen y destino
+Ana Paz
+CUIL: 27111222333
+Mercado Pago
+Club Universitario
+CUIL: 30111222334
+N.° de operación de Mercado Pago
+111222333444
+"""
+
+MERCADO_PAGO_SCREENSHOT = """mercado
+pago
+
+Comprobante de transferencia
+18/diciembre/2026 a las 23:34.
+
+$ 5.000
+
+Origen y destino | Misma titularidad
+<S Mercado Pago
+CVU: 0000003100011122233344
+CUIT/CUIL: 20-11122233-4
+» Banco Santander
+CBU: 0720000000000000000000
+N.* de operación de Mercado Pago
+555666777888
+
+Código de identificación
+3161961543982DD85B
+"""
+
+CUENTA_DNI = """¿1 Cuenta
+3 DNI
+
+ES) Comprobante de transferencia
+
+Importe
+
+$ 9.000,00
+
+Origen
+Ana Paz
+11.122.233
+
+Referencia
+
+Varios
+
+Código de referencia
+000000000]AB12C3Dxy
+
+20/12/2026 - 15:55:41hs
+"""
+
+UALA = """wualá
+
+Comprobante de transferencia
+
+5$428.676, 9%
+
+28/03/2026 - 01:51 hs
+
+Operación Transferencia
+Tipo Enviada
+Destino CLUB UNIVERSITARIO
+Ccvu 0000003100011122233344
+CUIT/CUIL destino 20-11122233-4
+
+ID. Operación PDX4ABCD18VYLV4V20L6EY
+"""
+
+ICBC = """Detalle de movimiento ICBC
+Cuenta: 0872/01001111/57
+Importe: $ 87197.78
+Operación: PP SIST ABIER
+Fecha y hora: 14-dic-2026 23:28
+CBU: 001100010000000000
+Referencia: 2601111111 2
+"""
+
+SANTANDER = """Comprobante de transferencia
+
+Importe debitado $ 25.000,00
+Cuenta destino 0000003100011122233344
+Cuenta débito CTA $ 501-000000/7
+Fecha de ejecución 20/12/2026
+N* comprobante 99911122
+
+Recuerde que puede consultar e imprimir este comprobante ingresando al
+módulo de Pagos y Transferencias en Online Banking Personas.
+"""
+
+
 def extract(text):
     return extract_receipt(text, "local", "test", today=TODAY)
 
@@ -77,6 +173,39 @@ class ReceiptExtractionTest(SimpleTestCase):
             (Decimal("12000.00"), date(2026, 12, 16), "TRX9F8E7D6C5"),
         )
 
+    def assert_issuer(self, text, issuer, amount, operation_date, operation_number):
+        data = extract(text)
+
+        self.assertTrue(data.is_receipt)
+        self.assertEqual(
+            (data.payer_bank, data.amount, data.operation_date, data.operation_number),
+            (issuer, Decimal(amount), operation_date, operation_number),
+        )
+        self.assertEqual(data.raw["issuer"], issuer)
+
+    def test_mercado_pago_pdf_with_cents_next_to_the_amount(self):
+        self.assert_issuer(MERCADO_PAGO_PDF, "Mercado Pago", "16485.50", date(2026, 12, 14), "111222333444")
+
+    def test_mercado_pago_screenshot_ignores_the_identification_code(self):
+        self.assert_issuer(MERCADO_PAGO_SCREENSHOT, "Mercado Pago", "5000", date(2026, 12, 18), "555666777888")
+
+    def test_cuenta_dni_reference_code_fixes_a_j_read_as_bracket(self):
+        self.assert_issuer(CUENTA_DNI, "Cuenta DNI", "9000", date(2026, 12, 20), "000000000JAB12C3Dxy")
+
+    def test_uala_drops_cents_it_could_not_read(self):
+        self.assert_issuer(UALA, "Ualá", "428676", date(2026, 3, 28), "PDX4ABCD18VYLV4V20L6EY")
+
+    def test_icbc_has_no_operation_number(self):
+        self.assert_issuer(ICBC, "ICBC", "87197.78", date(2026, 12, 14), "")
+
+    def test_santander_receipt_number(self):
+        self.assert_issuer(SANTANDER, "Santander", "25000", date(2026, 12, 20), "99911122")
+
+    def test_unknown_issuer_uses_the_generic_rules(self):
+        data = extract(BANK_RECEIPT)
+
+        self.assertEqual((data.payer_bank, data.raw["issuer"]), ("", ""))
+
     def test_without_labels_the_largest_amount_wins_except_balances(self):
         data = extract("Transferencia\n$ 500\nEnviado $ 15.000\nSaldo $ 900.000")
 
@@ -105,7 +234,7 @@ class ReceiptExtractionTest(SimpleTestCase):
     def test_raw_text_is_kept(self):
         data = extract(BANK_RECEIPT)
 
-        self.assertEqual(data.raw, {"source": "test", "text": BANK_RECEIPT})
+        self.assertEqual(data.raw, {"source": "test", "issuer": "", "text": BANK_RECEIPT})
         self.assertEqual(data.provider, "local")
 
 

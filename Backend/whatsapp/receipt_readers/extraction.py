@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from .base import ReceiptData, parse_amount
@@ -16,7 +17,8 @@ MONTH_NAMES = {
     "septiembre", "setiembre", "octubre", "noviembre", "diciembre",
 }
 
-MONEY = r"\d{1,3}(?:[. ]\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?"
+MONEY = r"\d{1,3}(?:[. ]\d{3})+(?:,\d{1,2}|, \d{2}(?![\d%])|\d{2}(?!\d))?|\d+(?:[.,]\d{1,2})?"
+GLUED_CENTS = re.compile(r"(\d{1,3}(?:\.\d{3})+)(\d{2})")
 CURRENCY_AMOUNT = re.compile(rf"(?:\$|\bars\b)\s*({MONEY})")
 PLAIN_AMOUNT = re.compile(rf"(?<![\d.,])({MONEY})(?![\d.,]*\d)")
 AMOUNT_LABEL = re.compile(r"\b(?:importe|monto|total|transferiste|enviaste|pagaste|valor)\b")
@@ -37,9 +39,27 @@ OPERATION_LABELS = [
     re.compile(r"\bid\b"),
 ]
 TOKEN = re.compile(r"[a-z0-9][a-z0-9\-]{3,}")
+TOKEN_EDGES = ".,;:()[]"
+OCR_J = re.compile(r"(?<=[0-9A-Za-z])\](?=[0-9A-Za-z])")
 CBU = re.compile(r"\d{22}")
 DASHED_CUIT = re.compile(r"\d{2}-\d{7,8}-\d")
 MIN_TOKEN_DIGITS = 3
+
+
+@dataclass(frozen=True)
+class Issuer:
+    name: str
+    pattern: re.Pattern
+    operation_labels: tuple | None = None
+
+
+ISSUERS = (
+    Issuer("Cuenta DNI", re.compile(r"cuenta\W+(?:\w\W+)?dni\b|codigo de referencia"), (re.compile(r"codigo de referencia"),)),
+    Issuer("Ualá", re.compile(r"uala\b"), (re.compile(r"\boperacion\b"),)),
+    Issuer("ICBC", re.compile(r"\bicbc\b"), ()),
+    Issuer("Mercado Pago", re.compile(r"operacion de mercado pago|^mercado pago\b"), (re.compile(r"operacion de mercado pago"),)),
+    Issuer("Santander", re.compile(r"online banking personas|\bsantander rio\b"), (re.compile(r"\bcomprobante\b"),)),
+)
 
 RECEIPT_KEYWORDS = re.compile(
     r"\b(?:transferencia|transferiste|enviaste|pagaste|comprobante|operacion|cbu|cvu|alias|destinatario|"
@@ -58,7 +78,11 @@ def text_lines(text):
 
 
 def money(value):
-    return parse_amount(value.replace(" ", ""))
+    value = value.replace(" ", "")
+    glued = GLUED_CENTS.fullmatch(value)
+    if glued:
+        value = f"{glued.group(1)},{glued.group(2)}"
+    return parse_amount(value)
 
 
 def amount_in(segment, allow_plain):
@@ -167,9 +191,9 @@ def valid_token(token):
 
 
 def first_token(segment):
-    for match in TOKEN.finditer(without_dates_and_amounts(segment)):
-        token = match.group(0).strip("-")
-        if valid_token(token):
+    for word in without_dates_and_amounts(segment).split():
+        token = word.strip(TOKEN_EDGES).strip("-")
+        if TOKEN.fullmatch(token) and valid_token(token):
             return token
     return ""
 
@@ -179,8 +203,8 @@ def as_printed(token, original):
     return match.group(0) if match else token.upper()
 
 
-def extract_operation_number(lines):
-    for label in OPERATION_LABELS:
+def extract_operation_number(lines, labels=OPERATION_LABELS):
+    for label in labels:
         for index, (original, line) in enumerate(lines):
             match = label.search(line)
             if not match:
@@ -196,16 +220,23 @@ def extract_operation_number(lines):
     return ""
 
 
+def detect_issuer(normalized):
+    return next((issuer for issuer in ISSUERS if issuer.pattern.search(normalized)), None)
+
+
 def extract_receipt(text, provider, source, today=None):
     today = today or date.today()
-    lines = text_lines(text)
-    amount = extract_amount(lines)
+    lines = text_lines(OCR_J.sub("J", text or ""))
     normalized = " ".join(line for _, line in lines)
+    issuer = detect_issuer(normalized)
+    amount = extract_amount(lines)
+    labels = issuer.operation_labels if issuer and issuer.operation_labels is not None else OPERATION_LABELS
     return ReceiptData(
         is_receipt=amount is not None and bool(RECEIPT_KEYWORDS.search(normalized)),
         amount=amount,
         operation_date=extract_date(lines, today),
-        operation_number=extract_operation_number(lines),
+        operation_number=extract_operation_number(lines, labels),
+        payer_bank=issuer.name if issuer else "",
         provider=provider,
-        raw={"source": source, "text": (text or "")[:MAX_RAW_TEXT]},
+        raw={"source": source, "issuer": issuer.name if issuer else "", "text": (text or "")[:MAX_RAW_TEXT]},
     )
