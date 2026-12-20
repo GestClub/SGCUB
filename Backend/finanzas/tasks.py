@@ -8,13 +8,14 @@ from django.utils import timezone
 from padron.models import ESTADO_ADMINISTRATIVO_ACTIVO, Socio
 from padron.services import format_datetime, format_dni
 
-from .generators import PERIOD_FORMAT, exempt_category
+from .generators import PERIOD_FORMAT, charges_cuota, exempt_category
 from .models import (
     ConfiguracionFinanciera,
     Cuota,
     EjecucionTareaCuota,
     MovimientoCuenta,
     OrigenEjecucionChoices,
+    PausaCuotas,
     TipoTareaCuotaChoices,
 )
 from .pdf_utils import format_amount
@@ -121,7 +122,15 @@ def verify_generation(period):
     return counts, missing, exempt
 
 
-def generation_summary(counts, missing, exempt):
+def pause_notice(pause):
+    if pause is None:
+        return ""
+    if not charges_cuota(pause):
+        return " Las cuotas del período están pausadas: no se generan."
+    return " Por una pausa de cuotas, en el período se cobra solo la cuota social."
+
+
+def generation_summary(counts, missing, exempt, pause=None):
     population = (
         f"En el sistema existen {count_label(counts[MEMBERS], 'socio', 'socios')}, "
         f"{count_label(counts[PLAYERS], 'jugador', 'jugadores')} y "
@@ -131,12 +140,15 @@ def generation_summary(counts, missing, exempt):
         population += (
             f" {count_label(len(exempt), 'jugador está exento', 'jugadores están exentos')} de pago por su categoría."
         )
+    population += pause_notice(pause)
+    if not charges_cuota(pause):
+        return population
     if not missing:
         return f"{population} Todos con la cuota correctamente generada."
     return f"{population} {count_label(len(missing), 'socio no tiene', 'socios no tienen')} la cuota generada; revisá el registro."
 
 
-def generation_log(run, result, created, counts, missing, exempt):
+def generation_log(run, result, created, counts, missing, exempt, pause=None):
     amounts = dict(
         MovimientoCuenta.objects.filter(cuota__in=[cuota.pk for _, _, cuota in created]).values_list("cuota_id", "monto")
     )
@@ -146,6 +158,9 @@ def generation_log(run, result, created, counts, missing, exempt):
 
     lines = [f"Períodos procesados: {', '.join(result['periodos'])}", ""]
     for period in result["periodos"]:
+        if period in result["periodos_pausados"]:
+            lines.append(f"Período {period}: cuotas pausadas, no se generan.")
+            continue
         rows = created_by_period[period]
         lines.append(f"Período {period}: {count_label(len(rows), 'cuota creada', 'cuotas creadas')}.")
         for socio, cuota in sorted(rows, key=lambda row: (row[0].persona.apellido, row[0].persona.nombre)):
@@ -159,7 +174,9 @@ def generation_log(run, result, created, counts, missing, exempt):
     if exempt:
         lines.append(f"  Exentos de pago por categoría ({len(exempt)}):")
         lines += [f"    - {socio_label(socio)} — {socio.jugador.categoria.nombre}" for socio in exempt]
-    if missing:
+    if not charges_cuota(pause):
+        lines.append("  Resultado: las cuotas del período están pausadas.")
+    elif missing:
         lines.append(f"  Sin cuota generada ({len(missing)}):")
         lines += [f"    - {socio_label(socio)}" for socio in missing]
     else:
@@ -177,9 +194,12 @@ def run_cuota_generation(today=None, origin=OrigenEjecucionChoices.AUTOMATICA, u
         record_failure(run, error)
         raise
 
+    pause = PausaCuotas.for_period(run.periodo)
     counts, missing, exempt = verify_generation(run.periodo)
+    if not charges_cuota(pause):
+        missing = []
     run.exitosa = not missing
-    run.resumen = generation_summary(counts, missing, exempt)
+    run.resumen = generation_summary(counts, missing, exempt, pause)[:300]
     run.metricas = {
         **counts,
         "periodos": result["periodos"],
@@ -187,8 +207,9 @@ def run_cuota_generation(today=None, origin=OrigenEjecucionChoices.AUTOMATICA, u
         "cuotas_existentes": result["cuotas_existentes"],
         "sin_cuota": len(missing),
         "exentos": len(exempt),
+        "periodos_pausados": result["periodos_pausados"],
     }
-    finish_run(run, generation_log(run, result, created, counts, missing, exempt))
+    finish_run(run, generation_log(run, result, created, counts, missing, exempt, pause))
 
     try:
         from configuracion.models import ConfiguracionGeneral

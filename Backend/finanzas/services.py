@@ -21,7 +21,16 @@ from .audit import (
     refund_entity,
     scholarship_entity,
 )
-from .generators import PERIOD_FORMAT, GeneradorItemsCuota, benefit_reason, exempt_category, scholarships_for_period
+from .generators import (
+    LOOKUP_PAUSE,
+    PERIOD_FORMAT,
+    GeneradorItemsCuota,
+    benefit_reason,
+    charges_cuota,
+    exempt_category,
+    pause_for,
+    scholarships_for_period,
+)
 from .models import (
     Beca,
     Comprobante,
@@ -46,6 +55,7 @@ from .models import (
     MovimientoCuenta,
     OVERDUE_CUOTA_STATES,
     Pago,
+    PausaCuotas,
     SecuenciaComprobante,
     TipoComprobanteChoices,
     TipoDevolucionChoices,
@@ -65,6 +75,10 @@ class SocioInactivoError(Exception):
 
 
 class CategoriaExentaError(Exception):
+    pass
+
+
+class CuotasPausadasError(Exception):
     pass
 
 
@@ -160,7 +174,10 @@ def lock_cuota_charge(cuota):
 
 
 @transaction.atomic
-def create_cuota(socio, period, first_due_date=None, second_due_date=None, configuration=None, today=None, user=None, apply_surcharges_on_creation=True):
+def create_cuota(
+    socio, period, first_due_date=None, second_due_date=None, configuration=None, today=None, user=None,
+    apply_surcharges_on_creation=True, pause=LOOKUP_PAUSE,
+):
     today = today or timezone.localdate()
     first_day = parse_period(period)
     period = first_day.strftime(PERIOD_FORMAT)
@@ -170,7 +187,10 @@ def create_cuota(socio, period, first_due_date=None, second_due_date=None, confi
         raise CategoriaExentaError(
             f"El jugador juega en la categoría {category.nombre}, exenta de pago; no corresponde generar cuota."
         )
-    items = GeneradorItemsCuota(socio, first_day, configuration).build_items()
+    pause = pause_for(first_day, pause)
+    if not charges_cuota(pause):
+        raise CuotasPausadasError(f"Las cuotas del período {period} están pausadas: no se cobran.")
+    items = GeneradorItemsCuota(socio, first_day, configuration, pause).build_items()
     if not items:
         raise SocioInactivoError("El socio no está activo; no corresponde generar cuota.")
 
@@ -235,7 +255,7 @@ def create_first_cuota(socio, today=None):
     for period in generation_periods(today):
         try:
             created.append(create_cuota(socio, period, today=today, apply_surcharges_on_creation=False))
-        except CuotaDuplicadaError:
+        except (CuotaDuplicadaError, CuotasPausadasError):
             continue
         except (SocioInactivoError, CategoriaExentaError):
             return None
@@ -250,7 +270,7 @@ def _ensure_player_cuota_for_period(socio, period, today):
     if cuota is None:
         try:
             return create_cuota(socio, period, today=today, apply_surcharges_on_creation=False)
-        except SocioInactivoError:
+        except (SocioInactivoError, CuotasPausadasError):
             return None
 
     cuota = lock_cuota(cuota.pk)
@@ -812,9 +832,14 @@ def generar_cuotas_mensuales(fecha=None, today=None, meses=CUOTA_WINDOW_MONTHS, 
         "items_sociales": 0,
         "items_deportivos": 0,
         "cuotas_exentas": 0,
+        "periodos_pausados": [],
     }
 
     for period in periods:
+        pause = PausaCuotas.for_period(period)
+        if not charges_cuota(pause):
+            result["periodos_pausados"].append(period)
+            continue
         configuration = ConfiguracionFinanciera.load(period)
         period_start = parse_period(period)
         for socio in socios:
@@ -825,7 +850,7 @@ def generar_cuotas_mensuales(fecha=None, today=None, meses=CUOTA_WINDOW_MONTHS, 
                 and not any(exc.periodo == period for exc in scholarship.exclusiones.all())
             ]
             try:
-                cuota = create_cuota(socio, period, configuration=configuration, today=today, user=user)
+                cuota = create_cuota(socio, period, configuration=configuration, today=today, user=user, pause=pause)
             except CuotaDuplicadaError:
                 result["cuotas_existentes"] += 1
                 continue
