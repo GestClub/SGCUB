@@ -34,6 +34,8 @@ ACTION_MODULES = {
         Accion.CUOTA_ELIMINADA,
         Accion.CONFIGURACION_VERSIONADA,
         Accion.CONFIGURACION_REVERTIDA,
+        Accion.PAUSA_CUOTAS_CREADA,
+        Accion.PAUSA_CUOTAS_REANUDADA,
     ],
     Modulo.PADRON: [
         Accion.SOCIO_ALTA,
@@ -86,6 +88,7 @@ ACTION_TONES = {
             Accion.CUOTA_REPROGRAMADA,
             Accion.CONFIGURACION_VERSIONADA,
             Accion.CONFIGURACION_MODIFICADA,
+            Accion.PAUSA_CUOTAS_CREADA,
             Accion.CATEGORIA_EXENCION,
             Accion.CATALOGO_MODIFICADO,
         ],
