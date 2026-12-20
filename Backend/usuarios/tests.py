@@ -254,7 +254,7 @@ class UsuarioApiTests(APITestCase):
     def test_create_validates_fields(self):
         cases = {
             "dni": {"dni": "abc"},
-            "email": {"email": ""},
+            "email": {"email": "invalido"},
             "first_name": {"first_name": ""},
         }
         for field, override in cases.items():
@@ -262,6 +262,14 @@ class UsuarioApiTests(APITestCase):
                 response = self.create_usuario(**override)
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn(field, response.data)
+
+    def test_create_allows_multiple_users_without_email(self):
+        first = self.create_usuario(dni="31111222", email="")
+        second = self.create_usuario(dni="31111333", email="")
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(first.data["email"], "")
+        self.assertEqual(second.data["email"], "")
 
     def test_create_rejects_duplicated_dni_and_email(self):
         self.create_usuario()
