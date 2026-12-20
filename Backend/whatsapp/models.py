@@ -160,7 +160,6 @@ class ComprobanteTransferencia(models.Model):
     nombre_origen = models.CharField(max_length=150, blank=True)
     banco_origen = models.CharField(max_length=100, blank=True)
     cuenta_destino = models.CharField(max_length=60, blank=True)
-    confianza = models.DecimalField(max_digits=4, decimal_places=3, null=True, blank=True)
     proveedor_lectura = models.CharField(max_length=30, blank=True)
     socios_sugeridos = models.JSONField(default=list, blank=True)
     advertencias = models.JSONField(default=list, blank=True)

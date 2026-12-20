@@ -289,10 +289,10 @@ WHATSAPP_PHONE_NUMBER_ID=<id del número>
 WHATSAPP_WABA_ID=<id de la cuenta de WhatsApp>
 WHATSAPP_APP_SECRET=<App Secret de la app de Meta>
 WHATSAPP_VERIFY_TOKEN=<texto libre, el mismo que se carga en Meta>
-RECEIPT_READER_PROVIDER=manual
+RECEIPT_READER_PROVIDER=local
 ALLOWED_HOSTS=localhost,127.0.0.1,<nombre-pc>.<red>.ts.net
 ```
-Con `RECEIPT_READER_PROVIDER=manual` los comprobantes no se leen automáticamente: quedan pendientes y el monto, la fecha y el número de operación se cargan a mano al revisarlos. Después de cambiar el `.env`, reiniciar `sgcub-backend` y `sgcub-qcluster`.
+Con `RECEIPT_READER_PROVIDER=local` el sistema lee cada comprobante en la propia PC del club, sin enviarlo a ningún servicio externo, y precarga el monto, la fecha y el número de operación para revisarlos antes de aprobar. Con `manual` no se lee nada y esos datos se cargan a mano. Después de cambiar el `.env`, reiniciar `sgcub-backend` y `sgcub-qcluster`.
 
 ### Webhook
 1. El Funnel del Paso 2 ya publica la API, así que el webhook queda en `https://<nombre-pc>.<red>.ts.net/api/whatsapp/webhook/`.
