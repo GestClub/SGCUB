@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import AutomationStatus from '../components/cuota/AutomationStatus'
 import BillingPhaseTracker from '../components/cuota/BillingPhaseTracker'
+import CuotaPauseNotice from '../components/cuota/CuotaPauseNotice'
 import GenerateCuotasModal from '../components/cuota/GenerateCuotasModal'
+import PauseCuotasModal from '../components/cuota/PauseCuotasModal'
 import PeriodKpis from '../components/cuota/PeriodKpis'
 import PeriodSelector from '../components/cuota/PeriodSelector'
 import SectionHeading from '../components/shared/SectionHeading'
@@ -12,7 +14,9 @@ import { isValidPeriod } from '../components/cuota/cuotaPeriod'
 import PageHeader from '../components/shared/PageHeader'
 import { currentPeriod, formatPeriod } from '../components/shared/periodFormat'
 import useAssignBenefit from '../hooks/useAssignBenefit'
+import useCuotaPauses from '../hooks/useCuotaPauses'
 import useCuotaPeriod from '../hooks/useCuotaPeriod'
+import useToast from '../hooks/useToast'
 import useRegisterPayment from '../hooks/useRegisterPayment'
 import SectionDivider from '../components/shared/SectionDivider'
 import { PANEL_BODY_CLASS as SECTION_CLASS, PANEL_CLASS, PANEL_HEADING_CLASS as HEADING_CLASS } from '../components/shared/panel'
@@ -28,6 +32,19 @@ function Cuotas() {
   const { openBenefit } = useAssignBenefit()
   const [logRun, setLogRun] = useState(null)
   const [generateOpen, setGenerateOpen] = useState(false)
+  const [pauseOpen, setPauseOpen] = useState(false)
+  const pauses = useCuotaPauses()
+  const { showToast } = useToast()
+
+  const reloadAll = () => {
+    reload()
+    pauses.reload()
+  }
+
+  const resumed = (cancelled) => {
+    reloadAll()
+    showToast({ title: cancelled ? 'Se canceló la pausa de cuotas.' : 'Se reanudó el cobro normal de cuotas.' })
+  }
 
   const changePeriod = (value) => setSearchParams((current) => {
     const next = new URLSearchParams(current)
@@ -50,11 +67,17 @@ function Cuotas() {
         breadcrumb={[{ label: 'Finanzas' }, { label: 'Cuotas' }]}
         title="Cuotas"
         actions={(
-          <SecondaryButton icon="request_quote" onClick={() => setGenerateOpen(true)}>
-            Generar cuotas
-          </SecondaryButton>
+          <div className="flex flex-wrap gap-2">
+            <SecondaryButton icon="pause_circle" onClick={() => setPauseOpen(true)} disabled={!pauses.firstPeriod}>
+              Pausar cuotas
+            </SecondaryButton>
+            <SecondaryButton icon="request_quote" onClick={() => setGenerateOpen(true)}>
+              Generar cuotas
+            </SecondaryButton>
+          </div>
         )}
       />
+      <CuotaPauseNotice pauses={pauses.pauses} firstPeriod={pauses.firstPeriod} onResumed={resumed} />
       <SectionDivider actions={<PeriodSelector value={period} onChange={changePeriod} />}>
         Resumen mensual
       </SectionDivider>
@@ -101,6 +124,8 @@ function Cuotas() {
       <TaskRunLogModal run={logRun} onClose={() => setLogRun(null)} />
 
       <GenerateCuotasModal opened={generateOpen} onClose={() => setGenerateOpen(false)} onGenerated={reload} />
+
+      <PauseCuotasModal opened={pauseOpen} firstPeriod={pauses.firstPeriod} onClose={() => setPauseOpen(false)} onPaused={reloadAll} />
     </div>
   )
 }

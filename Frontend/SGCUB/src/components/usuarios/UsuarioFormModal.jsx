@@ -89,13 +89,12 @@ function UsuarioFormModal({ opened, onClose, onSubmit, usuario }) {
             />
           </Group>
           <TextInput
-            label="Correo"
+            label="Correo (opcional)"
             placeholder="m.benitez@ejemplo.com"
             type="email"
             value={form.email}
             onChange={(event) => setField('email', event.currentTarget.value)}
             error={errors.email}
-            required
           />
           {!isEditing && (
             <Text size="sm" color="dimmed">
