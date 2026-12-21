@@ -131,8 +131,8 @@ export default function A4TemplatePreview({ form, tipo, logoUrl, clubName }) {
       )}
       <div ref={frameRef} className="w-full" style={{ height: pageHeight * scale }}>
         <div
-          className="relative origin-top-left bg-white text-[#0b1c30] shadow-md ring-1 ring-outline-variant/50"
-          style={{ width: PAGE_WIDTH, height: pageHeight, padding: PADDING, transform: `scale(${scale})`, fontFamily: 'Helvetica, Arial, sans-serif' }}
+          className="relative origin-top-left text-[#0b1c30] shadow-md ring-1 ring-outline-variant/50"
+          style={{ width: PAGE_WIDTH, height: pageHeight, padding: PADDING, transform: `scale(${scale})`, backgroundColor: '#ffffff', fontFamily: 'Helvetica, Arial, sans-serif' }}
         >
           <div ref={contentRef}>
             {logoUrl

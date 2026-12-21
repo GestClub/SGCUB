@@ -28,6 +28,10 @@ def configuration_entity(configuration):
     )
 
 
+def pause_entity(pause):
+    return AuditEntity(Entidad.PAUSA_CUOTAS, pause.pk, f"Pausa de cuotas desde {pause.periodo_desde}")
+
+
 def record_transaction(
     action, description, user=None, responsable="", socio=None, amount=None, detail=None, reason="", entity=None,
 ):

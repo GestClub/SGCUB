@@ -9,6 +9,7 @@ from rest_framework import serializers
 
 from usuarios.serializers import AuthorizerField
 
+from .cuota_pauses import pause_status, pause_terms
 from .generators import PERIOD_FORMAT
 from .models import (
     CONFIGURATION_FIELDS,
@@ -36,6 +37,8 @@ from .models import (
     MedioPago,
     OrigenConceptoChoices,
     ModalidadMontoChoices,
+    ModoPausaCuotasChoices,
+    PausaCuotas,
 )
 from .services import (
     BENEFIT_DISCOUNT,
@@ -896,3 +899,55 @@ class EjecucionTareaCuotaDetalleSerializer(EjecucionTareaCuotaSerializer):
     class Meta(EjecucionTareaCuotaSerializer.Meta):
         fields = [*EjecucionTareaCuotaSerializer.Meta.fields, "metricas", "registro"]
         read_only_fields = fields
+
+
+PERIOD_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+
+
+class PausaCuotasSerializer(serializers.ModelSerializer):
+    estado_actual = serializers.SerializerMethodField()
+    descripcion = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PausaCuotas
+        fields = [
+            "pausa_cuotas_id",
+            "modo",
+            "periodo_desde",
+            "periodo_hasta",
+            "aplicar_beneficios",
+            "motivo",
+            "autorizado_por",
+            "estado",
+            "en_proceso",
+            "estado_actual",
+            "descripcion",
+            "fecha_creacion",
+            "fecha_reanudacion",
+            "motivo_reanudacion",
+            "reanudado_por",
+        ]
+
+    def get_estado_actual(self, obj) -> str:
+        return pause_status(obj)
+
+    def get_descripcion(self, obj) -> str:
+        return pause_terms(obj)
+
+
+class VistaPreviaPausaCuotasSerializer(serializers.Serializer):
+    modo = serializers.ChoiceField(choices=ModoPausaCuotasChoices.choices)
+    periodo_desde = serializers.RegexField(PERIOD_PATTERN, error_messages={"invalid": "El período debe tener el formato AAAA-MM."})
+    cantidad_periodos = serializers.IntegerField(min_value=1, max_value=120, required=False, allow_null=True, default=None)
+    aplicar_beneficios = serializers.BooleanField(required=False, default=True)
+
+
+class CreacionPausaCuotasSerializer(VistaPreviaPausaCuotasSerializer):
+    motivo = serializers.CharField(max_length=180, trim_whitespace=True)
+    autorizado_por = AuthorizerField()
+
+
+class ReanudacionPausaCuotasSerializer(serializers.Serializer):
+    periodo = serializers.RegexField(PERIOD_PATTERN, error_messages={"invalid": "El período debe tener el formato AAAA-MM."})
+    motivo = serializers.CharField(max_length=180, trim_whitespace=True)
+    autorizado_por = AuthorizerField()

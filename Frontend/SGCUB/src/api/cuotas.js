@@ -61,3 +61,23 @@ export const putDescuento = async (itemId, descuento) => {
   const response = await api.put(`finanzas/item-cuota/${itemId}/descuento/`, descuento)
   return response.data
 }
+
+export const getCuotaPauses = async () => {
+  const response = await api.get(`${cuotasEndpoint}pausas/`)
+  return response.data
+}
+
+export const previewCuotaPause = async (pause) => {
+  const response = await api.post(`${cuotasEndpoint}pausas/vista-previa/`, pause)
+  return response.data
+}
+
+export const createCuotaPause = async (pause) => {
+  const response = await api.post(`${cuotasEndpoint}pausas/`, pause)
+  return response.data
+}
+
+export const resumeCuotaPause = async (pauseId, resumption) => {
+  const response = await api.post(`${cuotasEndpoint}pausas/${pauseId}/reanudar/`, resumption)
+  return response.data
+}

@@ -32,7 +32,15 @@ from .models import (
 	MovimientoCuenta,
 	OrigenEjecucionChoices,
 	Pago,
+	PausaCuotas,
 	MedioPago,
+)
+from .cuota_pauses import (
+    PausaCuotasInvalidaError,
+    first_pausable_period,
+    pause_preview,
+    start_pause_async,
+    start_resume_async,
 )
 from .delinquency import ReporteMorosidadInvalidoError, delinquency_report, parse_delinquency_params
 from .delinquency_csv import delinquency_csv_filename, render_delinquency_csv
@@ -65,6 +73,10 @@ from .serializers import (
 	CuentaCorrienteSerializer,
 	CuotaCreateSerializer,
 	CuotaSerializer,
+	CreacionPausaCuotasSerializer,
+	PausaCuotasSerializer,
+	ReanudacionPausaCuotasSerializer,
+	VistaPreviaPausaCuotasSerializer,
 	EjecucionTareaCuotaDetalleSerializer,
 	EjecucionTareaCuotaSerializer,
 	RegistroPagoSerializer,
@@ -91,6 +103,7 @@ from .services import (
 	ComprobanteInvalidoError,
 	CuotaConPagosError,
 	CuotaDuplicadaError,
+	CuotasPausadasError,
 	DevolucionInvalidaError,
 	PagoInvalidoError,
 	SocioInactivoError,
@@ -145,7 +158,7 @@ def cuota_list_create(request):
 	)
 	try:
 		cuota = create_cuota(socio, data["periodo"], data.get("fecha_venc1"), data.get("fecha_venc2"), user=_current_user(request))
-	except (CuotaDuplicadaError, SocioInactivoError, CategoriaExentaError) as error:
+	except (CuotaDuplicadaError, CuotasPausadasError, SocioInactivoError, CategoriaExentaError) as error:
 		return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 	return Response(CuotaSerializer(_cuotas_queryset().get(pk=cuota.pk)).data, status=status.HTTP_201_CREATED)
 
@@ -1016,3 +1029,64 @@ def cuota_ejecucion_list(request):
 def cuota_ejecucion_detail(request, pk):
 	run = get_object_or_404(EjecucionTareaCuota.objects.select_related("usuario"), pk=pk)
 	return Response(EjecucionTareaCuotaDetalleSerializer(run).data)
+
+
+def _pause_error(error):
+	return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+@extend_schema(tags=["Finanzas/Cuota"], request=CreacionPausaCuotasSerializer, responses=PausaCuotasSerializer(many=True), summary="Pausas de cuotas vigentes y programadas")
+@api_view(["GET", "POST"])
+def cuota_pausa_list_create(request):
+	if request.method == "GET":
+		current_period = timezone.localdate().strftime("%Y-%m")
+		pauses = (
+			PausaCuotas.overlapping(current_period) | PausaCuotas.objects.filter(en_proceso=True)
+		).distinct().order_by("periodo_desde", "pk")
+		return Response({
+			"pausas": PausaCuotasSerializer(pauses, many=True).data,
+			"primer_periodo": first_pausable_period(),
+			"en_proceso": PausaCuotas.objects.filter(en_proceso=True).exists(),
+		})
+
+	serializer = CreacionPausaCuotasSerializer(data=request.data)
+	if not serializer.is_valid():
+		return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+	data = serializer.validated_data
+	try:
+		pause = start_pause_async(
+			data["modo"], data["periodo_desde"], data["cantidad_periodos"], data["aplicar_beneficios"],
+			data["motivo"], data["autorizado_por"], user=_current_user(request),
+		)
+	except PausaCuotasInvalidaError as error:
+		return _pause_error(error)
+	return Response({"pausa": PausaCuotasSerializer(pause).data, "en_proceso": True}, status=status.HTTP_202_ACCEPTED)
+
+
+@extend_schema(tags=["Finanzas/Cuota"], request=VistaPreviaPausaCuotasSerializer, summary="Cuotas que cambiarían con una pausa")
+@api_view(["POST"])
+def cuota_pausa_vista_previa(request):
+	serializer = VistaPreviaPausaCuotasSerializer(data=request.data)
+	if not serializer.is_valid():
+		return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+	data = serializer.validated_data
+	try:
+		preview = pause_preview(data["modo"], data["periodo_desde"], data["cantidad_periodos"], data["aplicar_beneficios"])
+	except PausaCuotasInvalidaError as error:
+		return _pause_error(error)
+	return Response(preview)
+
+
+@extend_schema(tags=["Finanzas/Cuota"], request=ReanudacionPausaCuotasSerializer, responses=PausaCuotasSerializer, summary="Reanudar el cobro normal de cuotas")
+@api_view(["POST"])
+def cuota_pausa_reanudar(request, pk):
+	get_object_or_404(PausaCuotas, pk=pk)
+	serializer = ReanudacionPausaCuotasSerializer(data=request.data)
+	if not serializer.is_valid():
+		return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+	data = serializer.validated_data
+	try:
+		pause = start_resume_async(pk, data["periodo"], data["motivo"], data["autorizado_por"], user=_current_user(request))
+	except PausaCuotasInvalidaError as error:
+		return _pause_error(error)
+	return Response({"pausa": PausaCuotasSerializer(pause).data, "en_proceso": True}, status=status.HTTP_202_ACCEPTED)

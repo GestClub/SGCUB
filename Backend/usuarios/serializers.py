@@ -89,7 +89,7 @@ class UsuarioSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             "first_name": {"required": True, "allow_blank": False},
             "last_name": {"required": True, "allow_blank": False},
-            "email": {"required": True, "allow_blank": False},
+            "email": {"required": False, "allow_blank": True, "default": ""},
         }
 
     def get_full_name(self, user) -> str:
@@ -110,8 +110,8 @@ class UsuarioSerializer(serializers.ModelSerializer):
         return dni
 
     def validate_email(self, value):
-        email = value.strip().lower()
-        if self._other_users().filter(email__iexact=email).exists():
+        email = (value or "").strip().lower()
+        if email and self._other_users().filter(email__iexact=email).exists():
             raise serializers.ValidationError("Ya existe un usuario con este correo.")
         return email
 
