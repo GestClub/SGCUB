@@ -1059,6 +1059,16 @@ class InboundReceiptTest(TestCase):
         self.assertEqual((other.cuenta_destino, other.advertencias), ("", [missing]))
         self.assertEqual((unread.cuenta_destino, unread.advertencias), ("", []))
 
+    def test_club_account_is_not_checked_when_the_check_is_off(self):
+        enable_whatsapp(verificar_cuenta_destino=False)
+
+        receipt = self.process(self.inbound(), self.reader(raw={"text": "Alias: CLUB.BERISSO"}))
+        self.client_api.download_media.return_value = (b"other-bytes", "image/jpeg")
+        other = self.process(self.inbound(), self.reader(operation_number="OP2", raw={"text": "Alias: otra.cuenta"}))
+
+        self.assertEqual((receipt.cuenta_destino, receipt.advertencias), ("", []))
+        self.assertEqual((other.cuenta_destino, other.advertencias), ("", []))
+
     def test_club_account_is_not_checked_without_cbu_or_alias(self):
         enable_whatsapp(club_alias="", club_cbu="")
 

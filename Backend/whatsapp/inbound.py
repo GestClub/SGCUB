@@ -215,7 +215,7 @@ def receipt_text(receipt):
 
 def club_account_in(text, configuration):
     content = compact(text)
-    if not content:
+    if not content or not configuration.verificar_cuenta_destino:
         return ""
     return next(
         (account for account in (configuration.club_cbu, configuration.club_alias) if compact(account) and compact(account) in content),
@@ -225,7 +225,7 @@ def club_account_in(text, configuration):
 
 def receipt_warnings(receipt, configuration):
     warnings = []
-    if not (configuration.club_cbu or configuration.club_alias):
+    if not configuration.verificar_cuenta_destino or not (configuration.club_cbu or configuration.club_alias):
         return warnings
     if receipt.cuenta_destino:
         if not destination_matches(receipt.cuenta_destino, configuration):

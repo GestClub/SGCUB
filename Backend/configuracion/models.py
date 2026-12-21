@@ -109,6 +109,7 @@ class ConfiguracionGeneral(models.Model):
     mensaje_respuesta_no_comprobante = models.TextField(max_length=1000, default=DEFAULT_NON_RECEIPT_REPLY)
     club_cbu = models.CharField(max_length=22, blank=True)
     club_alias = models.CharField(max_length=20, blank=True)
+    verificar_cuenta_destino = models.BooleanField(default=True)
     dias_retencion_comprobantes = models.PositiveSmallIntegerField(default=30)
 
     ruta_backup = models.CharField(max_length=260, blank=True)

@@ -66,6 +66,7 @@ export const GENERAL_FIELD_LABELS = {
   mensaje_respuesta_no_comprobante: 'Respuesta a mensajes que no son comprobantes',
   club_cbu: 'CBU o CVU del club',
   club_alias: 'Alias del club',
+  verificar_cuenta_destino: 'Verificar la cuenta de destino de los comprobantes',
   dias_retencion_comprobantes: 'Días de retención de los comprobantes',
   ruta_backup: 'Carpeta de backup',
 }

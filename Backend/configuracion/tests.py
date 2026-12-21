@@ -770,6 +770,16 @@ class WhatsAppConfigurationTests(APITestCase):
         self.assertEqual(configuration.club_cbu, "0110599520000000123451")
         self.assertEqual(configuration.club_alias, "club.berisso")
 
+    def test_destination_account_check_can_be_turned_off(self):
+        self.assertTrue(ConfiguracionGeneral.load().verificar_cuenta_destino)
+
+        response = self.save(verificar_cuenta_destino=False)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(ConfiguracionGeneral.load().verificar_cuenta_destino)
+        changes = {change["campo"]: change for change in config_changes()}
+        self.assertEqual(changes["Verificar la cuenta de destino de los comprobantes"]["valor_nuevo"], "No")
+
     def test_validations(self):
         cases = {
             "club_cbu": "123",
