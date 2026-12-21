@@ -15,7 +15,7 @@ from documental.services import (
     PROFILES,
     VENCIDO,
     VIGENTE,
-    build_padron_documental,
+    documentation_overview,
 )
 from finanzas.financial_summary import month_income
 from finanzas.generators import PERIOD_FORMAT
@@ -87,13 +87,12 @@ def backup_status(now):
 
 
 def documentation_status():
-    personas = build_padron_documental()["personas"]
     profiles = {perfil: {"total": 0, "up_to_date": 0} for perfil in PROFILES}
     documents = Counter()
-    for persona in personas:
-        profiles[persona["perfil"]]["total"] += 1
-        profiles[persona["perfil"]]["up_to_date"] += int(persona["habilitado"])
-        documents.update(documento["estado"] for documento in persona["documentos"])
+    for profile in documentation_overview():
+        profiles[profile["perfil"]]["total"] += 1
+        profiles[profile["perfil"]]["up_to_date"] += int(profile["habilitado"])
+        documents.update(profile["estados"])
     return {
         "players": profiles[PERFIL_JUGADOR],
         "teachers": profiles[PERFIL_DOCENTE],
@@ -106,6 +105,18 @@ def documentation_status():
     }
 
 
+def payment_review_status():
+    from django.db.models import Min
+
+    from whatsapp.approval import PENDING_STATES
+    from whatsapp.models import ComprobanteTransferencia
+
+    pending = ComprobanteTransferencia.objects.filter(estado__in=PENDING_STATES).aggregate(
+        count=Count("pk"), oldest=Min("creado_en")
+    )
+    return {"pending": pending["count"], "oldest": pending["oldest"]}
+
+
 def home_summary():
     now = timezone.now()
     year = get_anio_actual()
@@ -115,6 +126,7 @@ def home_summary():
         "cuotas": cuota_situation(period),
         "income": month_income(period),
         "alerts": {
+            "payment_review": payment_review_status(),
             "categories_updated": categories_status()["actualizadas"],
             "recategorization": recategorization_status(year),
             "last_generation": last_generation(),

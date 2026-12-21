@@ -88,3 +88,27 @@ export const getImpactoConfiguracionFinanciera = async (periodo) => {
   const response = await api.get(`${financialEndpoint}impacto/`, { params: { periodo } })
   return response.data
 }
+
+export const verifyEnvironmentKey = async (clave) => {
+  await api.post(`${generalEndpoint}claves/verificar/`, { clave })
+}
+
+export const saveEnvironmentVariable = async ({ clave, nombre, valor }) => {
+  const response = await api.post(`${generalEndpoint}claves/`, { clave, nombre, valor })
+  return response.data
+}
+
+export const finishEnvironmentLoad = async (clave) => {
+  const response = await api.post(`${generalEndpoint}claves/finalizar/`, { clave })
+  return response.data
+}
+
+export const getBackendStartedAt = async () => {
+  const response = await api.get(`${generalEndpoint}claves/estado/`)
+  return response.data.started_at
+}
+
+export const getSystemLogs = async (clave) => {
+  const response = await api.post(`${generalEndpoint}registros/`, { clave })
+  return response.data.logs
+}

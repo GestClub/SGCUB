@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 from django.db import transaction
+from django.utils import timezone
 from .models import CATEGORY_CHANGE_MANUAL, CargoDocente, DocenteCategoria, Persona, Socio, Categoria, Jugador, Docente, EstadoDeportivo, VinculoFamiliar, EstadoAdministrativo, Genero, Localidad, Barrio, Domicilio, EDAD_MAYORIA, ESTADO_ADMINISTRATIVO_ACTIVO, ESTADO_ADMINISTRATIVO_INACTIVO, SIZES_CHOICES, age_from, ObraSocial, Liga, TalleIndumentaria, TipoRelacionFamiliar
 from auditoria.services import audit_context, preserve_audit_context
 from finanzas.services import create_or_update_player_current_cuota, schedule_exemption_sync
@@ -135,6 +136,11 @@ def validate_dni(value):
         raise serializers.ValidationError("El DNI debe ser numérico y tener entre 7 y 8 dígitos.")
 
 
+def validate_birth_date(value):
+    if value and value > timezone.localdate():
+        raise serializers.ValidationError("La fecha de nacimiento no puede ser posterior a hoy.")
+
+
 def validate_obligatory_fields(data, is_creation, fields=MANDATORY_PERSONA_FIELDS):
     errors = {}
     for field, path in fields.items():
@@ -186,6 +192,40 @@ def get_persona_profiles(person):
         "jugador_id": player.pk if player else None,
         "docente_id": teacher.pk if teacher else None,
     }
+
+
+def family_links(person):
+    return [
+        {
+            **(
+                {"jugador_id": link.jugador_id, "jugador_nombre": str(link.jugador.socio.persona)}
+                if link.jugador_id
+                else {}
+            ),
+            **(
+                {"docente_id": link.docente_id, "docente_nombre": str(link.docente.persona)}
+                if link.docente_id
+                else {}
+            ),
+            "relacion": link.relacion,
+        }
+        for link in person.vinculos_familiares.all()
+    ]
+
+
+class PersonaBusquedaSerializer(serializers.ModelSerializer):
+    perfiles = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Persona
+        fields = ["persona_id", "nombre", "apellido", "dni", "perfiles"]
+
+    def get_perfiles(self, person):
+        profiles = get_persona_profiles(person)
+        profiles.pop("persona_id")
+        if self.context.get("include_links"):
+            profiles["vinculos"] = family_links(person)
+        return profiles
 
 
 def duplicated_dni_error(person, message="Ya existe una persona con este DNI."):
@@ -411,26 +451,12 @@ class PersonaSerializer(serializers.ModelSerializer):
             "domicilio_localidad", "domicilio_localidad_nombre", "foto", "foto_url","perfiles",
         ]
         read_only_fields = ["persona_id"]
+        extra_kwargs = {"fecha_nacimiento": {"validators": [validate_birth_date]}}
 
     def get_perfiles(self, person):
         profiles = get_persona_profiles(person)
         profiles.pop("persona_id")
-        profiles["vinculos"] = [
-            {
-                **(
-                    {"jugador_id": link.jugador_id, "jugador_nombre": str(link.jugador.socio.persona)}
-                    if link.jugador_id
-                    else {}
-                ),
-                **(
-                    {"docente_id": link.docente_id, "docente_nombre": str(link.docente.persona)}
-                    if link.docente_id
-                    else {}
-                ),
-                "relacion": link.relacion,
-            }
-            for link in person.vinculos_familiares.all()
-        ]
+        profiles["vinculos"] = family_links(person)
         return profiles
     
     def get_foto_url(self, person):
@@ -530,7 +556,9 @@ class SocioSerializer(serializers.ModelSerializer):
     dni = serializers.CharField(source="persona.dni", max_length=8, validators=[validate_dni])
     telefono = serializers.CharField(source="persona.telefono")
     email = serializers.EmailField(source="persona.email", required=False, allow_null=True, allow_blank=True)
-    fecha_nacimiento = serializers.DateField(source="persona.fecha_nacimiento", required=False, allow_null=True)
+    fecha_nacimiento = serializers.DateField(
+        source="persona.fecha_nacimiento", required=False, allow_null=True, validators=[validate_birth_date]
+    )
     edad = serializers.IntegerField(source="persona.edad", read_only=True)
     genero = serializers.PrimaryKeyRelatedField(source="persona.genero", queryset=Genero.objects.all(), required=False, allow_null=True)
     genero_nombre = serializers.CharField(source="persona.genero.nombre", read_only=True)
@@ -668,6 +696,23 @@ class SocioListSerializer(serializers.ModelSerializer):
 
     def get_cuenta(self, socio):
         return account_summary(self.context, socio)
+
+
+class SocioOpcionSerializer(serializers.ModelSerializer):
+    nombre = serializers.CharField(source="persona.nombre", read_only=True)
+    apellido = serializers.CharField(source="persona.apellido", read_only=True)
+    dni = serializers.CharField(source="persona.dni", read_only=True)
+    email = serializers.CharField(source="persona.email", read_only=True, allow_null=True)
+    estado_administrativo_nombre = serializers.CharField(source="estado_administrativo.nombre", read_only=True)
+    es_jugador = serializers.BooleanField(source="is_player", read_only=True)
+
+    class Meta:
+        model = Socio
+        fields = [
+            "socio_id", "persona", "numero_socio", "nombre", "apellido", "dni", "email",
+            "estado_administrativo", "estado_administrativo_nombre", "es_jugador",
+        ]
+        read_only_fields = fields
 
 
 class JugadorSocioSerializer(serializers.ModelSerializer):
@@ -1179,6 +1224,12 @@ class DocenteTableSerializer(serializers.ModelSerializer):
         data = super().to_representation(teacher)
         data["asignaciones"] = group_teacher_assignments(teacher, CategoriaSummarySerializer)
         return data
+
+
+class DocenteOpcionSerializer(DocenteTableSerializer):
+    class Meta(DocenteTableSerializer.Meta):
+        fields = ["docente_id", "legajo", "persona_detalle", "estado_nombre"]
+        read_only_fields = fields
 
 
 class DocenteSerializer(serializers.ModelSerializer):

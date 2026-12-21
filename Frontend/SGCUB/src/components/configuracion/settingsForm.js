@@ -13,14 +13,20 @@ export const SMALL_BUTTON_CLASSES = {
   secondary: 'inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 text-sm font-medium text-on-surface transition-colors hover:bg-surface-container-low dark:hover:bg-surface-container-low cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
   primary: 'inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-on-primary transition-colors hover:bg-primary/90 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
   danger: 'inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-red-700 px-3 text-sm font-medium text-white transition-colors hover:bg-red-800 dark:bg-[#e03131] dark:hover:bg-[#c92a2a] cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
-  link: 'inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:text-primary/80 cursor-pointer',
+  link: 'inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:text-primary/80 cursor-pointer',
 }
 
-const COMPACT_INPUT_BASE = 'w-full rounded-lg border bg-white px-3 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary/40 disabled:cursor-not-allowed disabled:bg-surface-container-low disabled:text-on-surface-variant'
+export const RECEIPT_CHANNEL_OPTIONS = [
+  { value: 'MAIL', label: 'Por email', needsWhatsApp: false },
+  { value: 'WHATSAPP', label: 'Por WhatsApp', needsWhatsApp: true },
+  { value: 'NINGUNO', label: 'No enviar', needsWhatsApp: false },
+]
+
+const COMPACT_INPUT_BASE = 'w-full rounded-lg border bg-white px-3 text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary/40 disabled:cursor-not-allowed disabled:bg-surface-container-low disabled:text-on-surface-variant'
 
 // small: lower controls for dense rows
 export const compactInputClass = (invalid = false, extra = '', small = false) => (
-  `${COMPACT_INPUT_BASE} ${small ? 'h-8' : 'h-9'} ${invalid ? 'border-error' : 'border-outline-variant focus:border-primary'} ${extra}`
+  `${COMPACT_INPUT_BASE} ${small ? 'h-8 text-sm' : 'h-9 text-base'} ${invalid ? 'border-error' : 'border-outline-variant focus:border-primary'} ${extra}`
 )
 
 // Tables that span the whole tab, right below the section header (see SettingsSection flush)

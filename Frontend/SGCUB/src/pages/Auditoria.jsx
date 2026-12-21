@@ -82,15 +82,18 @@ function Auditoria() {
   const isLoading = result.key !== requestKey
 
   useEffect(() => {
-    let active = true
-    getEventosAuditoria(JSON.parse(requestKey))
-      .then((data) => active && setResult({ key: requestKey, data, error: '' }))
-      .catch((requestError) => active && setResult({
-        key: requestKey,
-        data: null,
-        error: errorMessage(requestError, 'No se pudo consultar la auditoría.'),
-      }))
-    return () => { active = false }
+    const controller = new AbortController()
+    getEventosAuditoria(JSON.parse(requestKey), { signal: controller.signal })
+      .then((data) => setResult({ key: requestKey, data, error: '' }))
+      .catch((requestError) => {
+        if (controller.signal.aborted) return
+        setResult({
+          key: requestKey,
+          data: null,
+          error: errorMessage(requestError, 'No se pudo consultar la auditoría.'),
+        })
+      })
+    return () => controller.abort()
   }, [requestKey, attempt])
 
   const changeFilters = (changes) => {

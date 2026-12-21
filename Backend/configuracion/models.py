@@ -17,6 +17,27 @@ class SeccionConfiguracionChoices(models.TextChoices):
     BACKUP = "Backup", "Backup"
 
 
+class CanalEnvioChoices(models.TextChoices):
+    MAIL = "MAIL", "Email"
+    WHATSAPP = "WHATSAPP", "WhatsApp"
+    AMBOS = "AMBOS", "Email y WhatsApp"
+
+
+class CanalReciboChoices(models.TextChoices):
+    MAIL = "MAIL", "Email"
+    WHATSAPP = "WHATSAPP", "WhatsApp"
+    NINGUNO = "NINGUNO", "No enviar"
+
+
+DEFAULT_RECEIPT_REPLY = (
+    "¡Hola {nombre}! Recibimos tu comprobante por ${monto}. Una vez validado, te enviaremos el recibo {via_recibo}."
+)
+DEFAULT_NON_RECEIPT_REPLY = (
+    "Este número es exclusivo para recibir comprobantes de transferencia. "
+    "Para consultas comunicate con {telefono_club} o {email_club}."
+)
+
+
 class ConfiguracionGeneral(models.Model):
     """Settings that apply as soon as they are saved. Cuota parameters live in finanzas.ConfiguracionFinanciera,
     which is versioned by period."""
@@ -48,7 +69,6 @@ class ConfiguracionGeneral(models.Model):
     notificar_recordatorio_vencimiento = models.BooleanField(default=False)
     notificar_cuota_vencida = models.BooleanField(default=False)
     notificar_modificacion_cuota = models.BooleanField(default=False)
-    notificar_comprobante_pago = models.BooleanField(default=False)
     notificar_cumpleanos = models.BooleanField(default=False)
     mensaje_cumpleanos = models.TextField(
         max_length=1500,
@@ -60,6 +80,36 @@ class ConfiguracionGeneral(models.Model):
     email_firma = models.TextField(max_length=500, default="Club Social y Deportivo - SGCUB")
     email_limite_diario = models.PositiveSmallIntegerField(default=450)
     email_reserva_critica = models.PositiveSmallIntegerField(default=100)
+
+    canal_recibo_pago_manual = models.CharField(
+        max_length=10, choices=CanalReciboChoices.choices, default=CanalReciboChoices.NINGUNO
+    )
+    canal_recibo_pago_validado = models.CharField(
+        max_length=10, choices=CanalReciboChoices.choices, default=CanalReciboChoices.NINGUNO
+    )
+    canal_recordatorio_vencimiento = models.CharField(
+        max_length=10, choices=CanalEnvioChoices.choices, default=CanalEnvioChoices.MAIL
+    )
+    notificar_documentacion_por_vencer = models.BooleanField(default=True)
+    dias_notificar_documentacion = models.PositiveSmallIntegerField(default=30)
+    canal_documentacion_por_vencer = models.CharField(
+        max_length=10, choices=CanalEnvioChoices.choices, default=CanalEnvioChoices.MAIL
+    )
+
+    whatsapp_habilitado = models.BooleanField(default=False)
+    mostrar_whatsapp_en_notificar = models.BooleanField(default=True)
+    whatsapp_limite_diario = models.PositiveIntegerField(default=250)
+    whatsapp_reserva_critica = models.PositiveIntegerField(default=50)
+    procesar_comprobantes_whatsapp = models.BooleanField(default=False)
+    minutos_espera_respuesta = models.PositiveSmallIntegerField(default=2)
+    responder_al_recibir_comprobante = models.BooleanField(default=True)
+    enviar_recibo_en_ventana = models.BooleanField(default=False)
+    notificar_rechazo_comprobante = models.BooleanField(default=False)
+    mensaje_respuesta_comprobante = models.TextField(max_length=1000, default=DEFAULT_RECEIPT_REPLY)
+    mensaje_respuesta_no_comprobante = models.TextField(max_length=1000, default=DEFAULT_NON_RECEIPT_REPLY)
+    club_cbu = models.CharField(max_length=22, blank=True)
+    club_alias = models.CharField(max_length=20, blank=True)
+    dias_retencion_comprobantes = models.PositiveSmallIntegerField(default=30)
 
     ruta_backup = models.CharField(max_length=260, blank=True)
 

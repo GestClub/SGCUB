@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { OPTIONS_VIEW } from '../api/listView'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getJugador, patchJugador, postJugador } from '../api/jugadores'
 import { getLigas } from '../api/ligas'
@@ -124,7 +125,7 @@ function JugadorForm() {
   const editando = Boolean(id)
   const navigate = useNavigate()
 
-  const { socios } = useSocio()
+  const { socios } = useSocio({ view: OPTIONS_VIEW })
   const { categorias } = useCategorias()
   const { estados } = useEstados()
   const { generos } = useGeneros()
@@ -322,10 +323,17 @@ function JugadorForm() {
     setTimeout(() => enfocarCampo('dni'))
   }
 
-  const seleccionarPersona = (persona) => {
+  const seleccionarPersona = async (resultado) => {
+    let persona
+    try {
+      persona = await busqueda.seleccionar(resultado)
+    } catch (requestError) {
+      console.error('Error al cargar la persona:', requestError)
+      setErrores((actuales) => ({ ...actuales, dni: 'No se pudieron cargar los datos de la persona. Probá de nuevo.' }))
+      return
+    }
     const socio = socios.find((s) => String(s.socio_id) === String(persona.perfiles?.socio_id))
     setPersonaEncontrada(persona)
-    busqueda.setAbiertas(false)
     setFormulario((actual) => ({
       ...actual,
       ...socioAFormulario({ ...persona, estado_administrativo: socio?.estado_administrativo }),

@@ -10,6 +10,7 @@ import { unknownVariablesError, useVariableInsertion } from './mailVariables'
 import VariableButtons from './VariableButtons'
 import { emailDetailPath } from './emailRoutes'
 import MailDispatchNotice from './MailDispatchNotice'
+import RecipientSection from './RecipientSection'
 
 const SUBJECT_MAX_LENGTH = 150
 const MESSAGE_MAX_LENGTH = 500
@@ -27,50 +28,6 @@ function validate(subject, message) {
   if (!errors.subject && unknownVariablesError(subject)) errors.subject = unknownVariablesError(subject)
   if (!errors.message && unknownVariablesError(message)) errors.message = unknownVariablesError(message)
   return errors
-}
-
-function RecipientList({ recipients }) {
-  return (
-    <ul className="max-h-48 overflow-y-auto divide-y divide-outline-variant/20">
-      {recipients.map((recipient) => (
-        <li key={recipient.socioId} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3 py-2 text-sm">
-          <span className="font-medium text-on-surface">{recipient.name}</span>
-          {recipient.email && (
-            <span className="min-w-0 truncate text-on-surface-variant">
-              {recipient.email}
-              {recipient.viaRelative && ' · al responsable'}
-            </span>
-          )}
-          {recipient.reason && <span className="text-on-surface-variant">{recipient.reason}</span>}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function RecipientSection({ id, icon, iconClass, title, toneClass, recipients }) {
-  const [expanded, setExpanded] = useState(false)
-  const listId = `${id}-list`
-  return (
-    <div className="rounded border border-outline-variant/30">
-      <button
-        type="button"
-        onClick={() => setExpanded((current) => !current)}
-        aria-expanded={expanded}
-        aria-controls={listId}
-        className={`w-full flex items-center gap-2 px-3 py-2.5 text-left text-base font-semibold rounded cursor-pointer hover:bg-surface-container-low transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${toneClass}`}
-      >
-        <span className={`material-symbols-outlined shrink-0 ${iconClass}`} style={{ fontSize: 20 }} aria-hidden="true">{icon}</span>
-        <span className="flex-1">{title}</span>
-        <span className={`material-symbols-outlined text-outline transition-transform motion-reduce:transition-none ${expanded ? 'rotate-180' : ''}`} style={{ fontSize: 20 }} aria-hidden="true">expand_more</span>
-      </button>
-      {expanded && (
-        <div id={listId} className="border-t border-outline-variant/30">
-          <RecipientList recipients={recipients} />
-        </div>
-      )}
-    </div>
-  )
 }
 
 function SentResult({ count, notificationId, onClose }) {
@@ -125,6 +82,7 @@ export default function NotifyEmailDialog({
   defaultMessage,
   onClose,
   onSent,
+  onBack,
 }) {
   const socioIds = useMemo(() => recipients.map((recipient) => String(recipient.socioId)), [recipients])
   const { contacts, error: contactsError, retry } = useMailContacts(socioIds)
@@ -143,7 +101,11 @@ export default function NotifyEmailDialog({
     recipients.forEach((recipient) => {
       const contact = contacts.get(String(recipient.socioId))
       if (contact?.email) {
-        result.reachable.push({ ...recipient, email: contact.email, viaRelative: viaRelative(contact.destinatario) })
+        result.reachable.push({
+          ...recipient,
+          email: contact.email,
+          contact: viaRelative(contact.destinatario) ? `${contact.email} · al responsable` : contact.email,
+        })
       } else {
         result.excluded.push({ ...recipient, reason: contact?.motivo || 'Sin email cargado' })
       }
@@ -280,6 +242,12 @@ export default function NotifyEmailDialog({
           </div>
 
           <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-2 pt-6">
+            {onBack && (
+              <button type="button" onClick={onBack} disabled={sending} className={`${SECONDARY_BUTTON_CLASS} justify-center`}>
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
+                Cambiar canal
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setPreviewing((current) => !current)}

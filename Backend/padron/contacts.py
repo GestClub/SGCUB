@@ -1,5 +1,8 @@
 def family_contacts(jugador):
-    vinculos = sorted(jugador.vinculos_familiares.all(), key=lambda vinculo: (not vinculo.responsable_legal, vinculo.persona.apellido.lower()))
+    vinculos = sorted(
+        jugador.vinculos_familiares.all(),
+        key=lambda vinculo: (not vinculo.remitente_notificaciones, not vinculo.responsable_legal, vinculo.persona.apellido.lower()),
+    )
     return [
         {
             "nombre": vinculo.persona.nombre,
@@ -7,6 +10,7 @@ def family_contacts(jugador):
             "relacion": vinculo.relacion,
             "telefono": vinculo.persona.telefono or "",
             "responsable_legal": vinculo.responsable_legal,
+            "remitente_notificaciones": vinculo.remitente_notificaciones,
         }
         for vinculo in vinculos
     ]

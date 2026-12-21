@@ -5,9 +5,18 @@ from django.db.models import Q
 
 from padron.models import ESTADO_ADMINISTRATIVO_ACTIVO, ESTADO_DEPORTIVO_ACTIVO
 
-from .models import Beca, ConceptoItemChoices, ConfiguracionFinanciera, EstadoBecaChoices, ItemCuota
+from .models import (
+    Beca,
+    ConceptoItemChoices,
+    ConfiguracionFinanciera,
+    EstadoBecaChoices,
+    ItemCuota,
+    ModoPausaCuotasChoices,
+    PausaCuotas,
+)
 
 PERIOD_FORMAT = "%Y-%m"
+LOOKUP_PAUSE = object()
 
 
 def benefit_reason(reason):
@@ -25,7 +34,25 @@ def period_bounds(first_day):
     return first_day, first_day.replace(day=monthrange(first_day.year, first_day.month)[1])
 
 
-def scholarships_for_period(first_day):
+def pause_for(first_day, pause=LOOKUP_PAUSE):
+    return PausaCuotas.for_period(first_day.strftime(PERIOD_FORMAT)) if pause is LOOKUP_PAUSE else pause
+
+
+def charges_benefits(pause):
+    return pause is None or pause.charges_benefits
+
+
+def charges_sports(pause):
+    return pause is None
+
+
+def charges_cuota(pause):
+    return pause is None or pause.modo != ModoPausaCuotasChoices.SIN_CUOTA
+
+
+def scholarships_for_period(first_day, pause=LOOKUP_PAUSE):
+    if not charges_benefits(pause_for(first_day, pause)):
+        return Beca.objects.none()
     start, end = period_bounds(first_day)
     return (
         Beca.objects.exclude(estado=EstadoBecaChoices.CANCELADA)
@@ -37,19 +64,21 @@ def scholarships_for_period(first_day):
 
 
 class GeneradorItemsCuota:
-    def __init__(self, socio, application_date, configuration=None):
+    def __init__(self, socio, application_date, configuration=None, pause=LOOKUP_PAUSE):
         self.socio = socio
         self.application_date = application_date
         self.configuration = configuration or ConfiguracionFinanciera.load(application_date)
+        self.pause = pause_for(application_date, pause)
 
     def build_items(self):
-        if not self._is_member_active() or exempt_category(self.socio) is not None:
+        if not self._is_member_active() or exempt_category(self.socio) is not None or not charges_cuota(self.pause):
             return []
 
         items = [self._item(ConceptoItemChoices.CUOTA_SOCIAL, self.configuration.monto_cuota_social)]
-        if self._is_player_active():
+        if self._is_player_active() and charges_sports(self.pause):
             items.append(self._item(ConceptoItemChoices.CUOTA_DEPORTIVA, self.configuration.monto_cuota_deportiva))
-        items.extend(self._benefit_items(items))
+        if charges_benefits(self.pause):
+            items.extend(self._benefit_items(items))
         return items
 
     def _is_member_active(self):
@@ -82,7 +111,7 @@ class GeneradorItemsCuota:
         prefetched = getattr(self.socio, "becas_del_periodo", None)
         if prefetched is not None:
             return prefetched
-        return scholarships_for_period(self.application_date).filter(socio=self.socio)
+        return scholarships_for_period(self.application_date, self.pause).filter(socio=self.socio)
 
     def _item(self, concept, amount, is_discount=False, reason="", authorized_by="", scholarship=None):
         return ItemCuota(

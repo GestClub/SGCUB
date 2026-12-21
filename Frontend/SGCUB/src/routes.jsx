@@ -1,45 +1,16 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom'
+import FullPageLoader from './components/shared/FullPageLoader'
 import MainLayout from './layouts/MainLayout'
 import AdminLayout from './layouts/AdminLayout'
 import ProtectedRoute from './auth/ProtectedRoute'
 import Login from './pages/Login'
-import Principal from './pages/Principal'
-import AdminPage from './pages/AdminPage'
-import Socios from './pages/Socios'
-import Jugadores from './pages/Jugadores'
-import JugadorDetail from './pages/JugadorDetail'
-import JugadorForm from './pages/JugadorForm'
-import SocioDetail from './pages/SocioDetail'
-import DocenteDetail from './pages/DocenteDetail'
-import DocenteForm from './pages/DocenteForm'
-import SocioForm from './pages/SocioForm'
-import Categorias from './pages/Categorias'
-import Docentes from './pages/Docentes'
-import Cuotas from './pages/Cuotas'
-import ResumenFinanciero from './pages/ResumenFinanciero'
-import Caja from './pages/Caja'
-import Morosidad from './pages/Morosidad'
-import Becados from './pages/Becados'
-import ReportesPadron from './pages/ReportesPadron'
 
-import CategoriaDetail from './pages/CategoriaDetail'
-import Ligas from './pages/Ligas'
-import LigaDetail from './pages/LigaDetail'
-
-import Usuarios from './pages/Usuarios'
-import ChangePassword from './pages/ChangePassword'
 import { CHANGE_PASSWORD_PATH } from './auth/paths'
-import DocumentacionDashboard from './pages/DocumentacionDashboard'
-import Comunicaciones from './pages/Comunicaciones'
-import HistorialComunicaciones from './pages/HistorialComunicaciones'
-import NotificacionDetail from './pages/NotificacionDetail'
-import Automatizaciones from './pages/Automatizaciones'
-import RecategorizacionRevision from './pages/RecategorizacionRevision'
-import Configuracion from './pages/Configuracion'
-import Auditoria from './pages/Auditoria'
-import NotFound from './pages/NotFound'
-import { EMAIL_NEW_PATH, EMAIL_PATH } from './components/comunicaciones/emailRoutes'
+import { EMAIL_PATH } from './components/comunicaciones/emailRoutes'
+import { NEW_NOTICE_PATH } from './components/comunicaciones/newNotice'
 import LegacyNotificationRedirect from './components/comunicaciones/LegacyNotificationRedirect'
+
+const lazyPage = (load) => async () => ({ Component: (await load()).default })
 
 export const router = createBrowserRouter([
   {
@@ -48,10 +19,11 @@ export const router = createBrowserRouter([
   },
   {
     element: <ProtectedRoute />,
+    hydrateFallbackElement: <FullPageLoader text="Cargando..." />,
     children: [
       {
         path: CHANGE_PASSWORD_PATH,
-        element: <ChangePassword />,
+        lazy: lazyPage(() => import('./pages/ChangePassword')),
       },
       {
         path: '/',
@@ -59,7 +31,7 @@ export const router = createBrowserRouter([
         children: [
           {
             index: true,
-            element: <Principal />,
+            lazy: lazyPage(() => import('./pages/Principal')),
           },
           {
             path: 'padron',
@@ -70,71 +42,71 @@ export const router = createBrowserRouter([
               },
               {
                 path: 'socios',
-                element: <Socios />,
+                lazy: lazyPage(() => import('./pages/Socios')),
               },
               {
                 path: 'socios/nuevo',
-                element: <SocioForm />,
+                lazy: lazyPage(() => import('./pages/SocioForm')),
               },
               {
                 path: 'socios/:id',
-                element: <SocioDetail />,
+                lazy: lazyPage(() => import('./pages/SocioDetail')),
               },
               {
                 path: 'socios/:id/editar',
-                element: <SocioForm />,
+                lazy: lazyPage(() => import('./pages/SocioForm')),
               },
               {
                 path: 'jugadores',
-                element: <Jugadores />,
+                lazy: lazyPage(() => import('./pages/Jugadores')),
               },
               {
                 path: 'jugadores/nuevo',
-                element: <JugadorForm />,
+                lazy: lazyPage(() => import('./pages/JugadorForm')),
               },
               {
                 path: 'jugadores/:id',
-                element: <JugadorDetail />,
+                lazy: lazyPage(() => import('./pages/JugadorDetail')),
               },
               {
                 path: 'jugadores/:id/editar',
-                element: <JugadorForm />,
+                lazy: lazyPage(() => import('./pages/JugadorForm')),
               },
               {
                 path: 'categorias',
-                element: <Categorias />,
+                lazy: lazyPage(() => import('./pages/Categorias')),
               },
               {
                 path: 'docentes',
-                element: <Docentes />,
+                lazy: lazyPage(() => import('./pages/Docentes')),
               },
               {
                 path: 'docentes/nuevo',
-                element: <DocenteForm />,
+                lazy: lazyPage(() => import('./pages/DocenteForm')),
               },
               {
                 path: 'docentes/:id',
-                element: <DocenteDetail />,
+                lazy: lazyPage(() => import('./pages/DocenteDetail')),
               },
               {
                 path: 'docentes/:id/editar',
-                element: <DocenteForm />,
+                lazy: lazyPage(() => import('./pages/DocenteForm')),
               },
               {
                 path: 'categorias/:id',
-                element: <CategoriaDetail />,
+                lazy: lazyPage(() => import('./pages/CategoriaDetail')),
               },
               {
                 path: 'ligas',
-                element: <Ligas />,
+                lazy: lazyPage(() => import('./pages/Ligas')),
               },
               {
                 path: 'ligas/:id',
-                element: <LigaDetail />,
+                lazy: lazyPage(() => import('./pages/LigaDetail')),
               },
               {
                 path: 'reportes',
-                element: <ReportesPadron />,
+                lazy: lazyPage(() => import('./pages/ReportesPadron')),
               },
             ],
           },
@@ -147,41 +119,53 @@ export const router = createBrowserRouter([
               },
               {
                 path: 'cuotas',
-                element: <Cuotas />,
+                lazy: lazyPage(() => import('./pages/Cuotas')),
+              },
+              {
+                path: 'comprobantes-whatsapp',
+                lazy: lazyPage(() => import('./pages/WhatsAppReceiptsPage')),
               },
             ],
           },
           {
             path: 'resumen-financiero',
-            element: <ResumenFinanciero />,
+            lazy: lazyPage(() => import('./pages/ResumenFinanciero')),
           },
           {
             path: 'morosidad',
-            element: <Morosidad />,
+            lazy: lazyPage(() => import('./pages/Morosidad')),
           },
           {
             path: 'becados',
-            element: <Becados />,
+            lazy: lazyPage(() => import('./pages/Becados')),
           },
           {
             path: 'caja',
-            element: <Caja />,
+            lazy: lazyPage(() => import('./pages/Caja')),
           },
           {
             path: 'documental',
-            element: <DocumentacionDashboard />,
+            lazy: lazyPage(() => import('./pages/DocumentacionDashboard')),
           },
           {
             path: 'comunicaciones/email',
-            element: <HistorialComunicaciones />,
+            lazy: lazyPage(() => import('./pages/HistorialComunicaciones')),
+          },
+          {
+            path: 'comunicaciones/nuevo-envio',
+            lazy: lazyPage(() => import('./pages/NuevoEnvio')),
           },
           {
             path: 'comunicaciones/email/nuevo',
-            element: <Comunicaciones />,
+            element: <Navigate to={NEW_NOTICE_PATH} replace />,
           },
           {
             path: 'comunicaciones/email/:id',
-            element: <NotificacionDetail />,
+            lazy: lazyPage(() => import('./pages/NotificacionDetail')),
+          },
+          {
+            path: 'comunicaciones/whatsapp',
+            lazy: lazyPage(() => import('./pages/WhatsAppPage')),
           },
           {
             path: 'comunicaciones',
@@ -193,7 +177,7 @@ export const router = createBrowserRouter([
           },
           {
             path: 'comunicaciones/nuevo',
-            element: <Navigate to={EMAIL_NEW_PATH} replace />,
+            element: <Navigate to={NEW_NOTICE_PATH} replace />,
           },
           {
             path: 'comunicaciones/:id',
@@ -205,47 +189,47 @@ export const router = createBrowserRouter([
           },
           {
             path: 'configuracion',
-            element: <Configuracion />,
+            lazy: lazyPage(() => import('./pages/Configuracion')),
           },
           {
             path: 'usuarios',
-            element: <Usuarios />,
+            lazy: lazyPage(() => import('./pages/Usuarios')),
           },
           {
             path: 'auditoria',
-            element: <Auditoria />,
+            lazy: lazyPage(() => import('./pages/Auditoria')),
           },
           {
             path: 'automatizaciones',
-            element: <Automatizaciones />,
+            lazy: lazyPage(() => import('./pages/Automatizaciones')),
           },
           {
             path: 'automatizaciones/recategorizacion',
-            element: <RecategorizacionRevision />,
+            lazy: lazyPage(() => import('./pages/RecategorizacionRevision')),
           },
           {
             path: 'docentes',
-            element: <Docentes />,
+            lazy: lazyPage(() => import('./pages/Docentes')),
           },
           {
             path: 'docentes/nuevo',
-            element: <DocenteForm />,
+            lazy: lazyPage(() => import('./pages/DocenteForm')),
           },
           {
             path: 'docentes/:id',
-            element: <DocenteDetail />,
+            lazy: lazyPage(() => import('./pages/DocenteDetail')),
           },
           {
             path: 'docentes/:id/editar',
-            element: <DocenteForm />,
+            lazy: lazyPage(() => import('./pages/DocenteForm')),
           },
           {
             path: 'categorias/:id',
-            element: <CategoriaDetail />,
+            lazy: lazyPage(() => import('./pages/CategoriaDetail')),
           },
           {
             path: '*',
-            element: <NotFound />,
+            lazy: lazyPage(() => import('./pages/NotFound')),
           },
         ],
       },
@@ -257,10 +241,11 @@ export const router = createBrowserRouter([
   {
     path: '/admin',
     element: <AdminLayout />,
+    hydrateFallbackElement: <FullPageLoader text="Cargando..." />,
     children: [
       {
         index: true,
-        element: <AdminPage />,
+        lazy: lazyPage(() => import('./pages/AdminPage')),
       },
     ],
     label: 'Admin',

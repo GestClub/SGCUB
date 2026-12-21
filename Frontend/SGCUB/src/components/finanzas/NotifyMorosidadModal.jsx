@@ -1,6 +1,8 @@
 import { useMemo } from 'react'
-import NotifyEmailDialog from '../comunicaciones/NotifyEmailDialog'
+import NotifyChannelModal from '../comunicaciones/NotifyChannelModal'
 import { formatAmount } from '../personas/format'
+
+const WHATSAPP_USAGES = ['DEUDA', 'CUOTAS_VENCIDAS']
 
 const defaultMessage = (rows) => {
   if (rows.length === 1) {
@@ -31,13 +33,24 @@ function uniqueRecipients(rows) {
 function NotifyMorosidadModal({ rows, onClose, onSent }) {
   const recipients = useMemo(() => uniqueRecipients(rows), [rows])
 
+  const socioIds = useMemo(() => recipients.map((recipient) => recipient.socioId), [recipients])
+
   return (
-    <NotifyEmailDialog
-      title="Notificar deuda por email"
-      recipients={recipients}
-      emptyText="No hay socios seleccionados."
-      defaultSubject="Aviso de deuda pendiente"
-      defaultMessage={defaultMessage(rows)}
+    <NotifyChannelModal
+      title="Notificar deuda"
+      email={{
+        title: 'Notificar deuda por email',
+        recipients,
+        emptyText: 'No hay socios seleccionados.',
+        defaultSubject: 'Aviso de deuda pendiente',
+        defaultMessage: defaultMessage(rows),
+      }}
+      whatsapp={{
+        title: 'Notificar deuda por WhatsApp',
+        usages: WHATSAPP_USAGES,
+        socios: socioIds,
+        emptyText: 'No hay socios seleccionados.',
+      }}
       onClose={onClose}
       onSent={onSent}
     />

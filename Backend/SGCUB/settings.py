@@ -84,6 +84,7 @@ INSTALLED_APPS = [
     'configuracion',
     'inicio',
     'auditoria',
+    'whatsapp',
 ]
 Q_CLUSTER = {
     'name': 'django_q_cluster',
@@ -151,6 +152,8 @@ if os.environ.get('DB_HOST'):
             'PASSWORD': db_password,
             'HOST': os.environ.get('DB_HOST', 'db'),
             'PORT': os.environ.get('DB_PORT', '5432'),
+            'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', 60)),
+            'CONN_HEALTH_CHECKS': True,
         }
     }
 else:
@@ -261,19 +264,36 @@ DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'sg
 EMAIL_TIMEOUT = int(os.environ.get('EMAIL_TIMEOUT', 15))
 EMAIL_SEND_INTERVAL = float(os.environ.get('EMAIL_SEND_INTERVAL', 1))
 
+ENV_FILE = Path(os.environ.get("ENV_FILE", BASE_DIR.parent / ".env"))
+UPDATE_LOG_FILE = Path(os.environ.get("UPDATE_LOG_FILE", r"C:\tools\update_sgcub.log"))
+LOG_DIR = Path(os.environ.get("LOG_DIR", BASE_DIR / "logs"))
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+ERROR_LOG_FILE = LOG_DIR / ("errores_qcluster.log" if "qcluster" in sys.argv else "errores.log")
+
 #Conf de logging
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
         "audit": {"format": "%(asctime)s [AUDITORIA] %(message)s"},
+        "error": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"},
     },
     "handlers": {
         "console": {"class": "logging.StreamHandler"},
         "audit_console": {"class": "logging.StreamHandler", "formatter": "audit"},
+        "error_file": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": ERROR_LOG_FILE,
+            "maxBytes": 5 * 1024 * 1024,
+            "backupCount": 3,
+            "encoding": "utf-8",
+            "delay": True,
+            "level": "ERROR",
+            "formatter": "error",
+        },
     },
     "root": {
-        "handlers": ["console"],
+        "handlers": ["console", "error_file"],
         "level": "INFO",
     },
     "loggers": {
@@ -290,3 +310,16 @@ if "test" in sys.argv:
     PASSWORD_HASHERS = [
         "django.contrib.auth.hashers.MD5PasswordHasher",
     ]
+
+WHATSAPP_ENABLED = os.environ.get('WHATSAPP_ENABLED', 'False').lower() in ('true', '1', 't')
+WHATSAPP_API_VERSION = os.environ.get('WHATSAPP_API_VERSION', 'v23.0')
+WHATSAPP_GRAPH_URL = os.environ.get('WHATSAPP_GRAPH_URL', 'https://graph.facebook.com')
+WHATSAPP_ACCESS_TOKEN = os.environ.get('WHATSAPP_ACCESS_TOKEN', '')
+WHATSAPP_PHONE_NUMBER_ID = os.environ.get('WHATSAPP_PHONE_NUMBER_ID', '')
+WHATSAPP_WABA_ID = os.environ.get('WHATSAPP_WABA_ID', '')
+WHATSAPP_APP_SECRET = os.environ.get('WHATSAPP_APP_SECRET', '')
+WHATSAPP_VERIFY_TOKEN = os.environ.get('WHATSAPP_VERIFY_TOKEN', '')
+WHATSAPP_TIMEOUT = int(os.environ.get('WHATSAPP_TIMEOUT', 20))
+RECEIPT_READER_PROVIDER = os.environ.get('RECEIPT_READER_PROVIDER', 'manual')
+RECEIPT_READER_MODEL = os.environ.get('RECEIPT_READER_MODEL', '')
+RECEIPT_READER_API_KEY = os.environ.get('RECEIPT_READER_API_KEY', '')

@@ -34,7 +34,7 @@ export function SettingsSection({ icon, title, description, extra, flush = false
               <span className="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">{icon}</span>
               {title}
             </h3>
-            {description && <p className="mt-0.5 text-xs text-on-surface-variant">{description}</p>}
+            {description && <p className="mt-0.5 text-sm text-on-surface-variant">{description}</p>}
           </div>
           {extra && <div className="ml-auto flex shrink-0 items-center gap-2">{extra}</div>}
         </div>
@@ -50,17 +50,48 @@ export function BlockTitle({ children }) {
 }
 
 // Small field: label on top, the control, an optional help line and the error
-export function CompactField({ id, label, hint, help, error, className = '', children }) {
+export function CompactField({ id, label, hint, help, notice, error, className = '', children }) {
   return (
     <div className={`flex min-w-0 flex-col gap-1 ${className}`}>
-      <label htmlFor={id} className="block text-xs font-medium text-on-surface">
+      <label htmlFor={id} className="block text-sm font-medium text-on-surface">
         {label}
         {hint && <span className="ml-1 font-normal text-outline">{hint}</span>}
       </label>
       {children}
-      {help && !error && <p className="text-[11px] text-outline">{help}</p>}
-      {error && <p className="text-xs font-medium text-error" role="alert">{error}</p>}
+      {help && !error && <p className="text-sm text-on-surface-variant">{help}</p>}
+      {notice && !error && (
+        <p className="flex items-start gap-1.5 text-sm text-on-surface-variant" role="status">
+          <span className="material-symbols-outlined shrink-0 text-[18px] text-primary" aria-hidden="true">info</span>
+          {notice}
+        </p>
+      )}
+      {error && <p className="text-sm font-medium text-error" role="alert">{error}</p>}
     </div>
+  )
+}
+
+export function ToggleRow({ idPrefix = 'opcion', field, label, description, form, setField, disabled = false, children }) {
+  const id = `${idPrefix}-${field}`
+  const checked = Boolean(form[field])
+  return (
+    <li className="flex flex-col gap-2 py-2.5">
+      <div className="flex items-center gap-3 has-[input:disabled]:opacity-60">
+        <input
+          id={id}
+          type="checkbox"
+          className="h-4 w-4 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed"
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => setField(field, event.target.checked)}
+          aria-describedby={`${id}-descripcion`}
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <label htmlFor={id} className="cursor-pointer text-base font-medium text-on-surface">{label}</label>
+          <p id={`${id}-descripcion`} className="text-sm text-on-surface-variant">{description}</p>
+        </div>
+      </div>
+      {children && <div className="flex flex-wrap gap-2 pl-7">{children}</div>}
+    </li>
   )
 }
 

@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { AssignBenefitContext } from './assignBenefitContext'
-import AssignBenefitModal from './AssignBenefitModal'
+
+const AssignBenefitModal = lazy(() => import('./AssignBenefitModal'))
 
 // Mounted once in the main layout, wrapping the payment provider, so any screen
 // (the payment modal included) can open the benefit modal on top of it
@@ -19,14 +20,18 @@ function AssignBenefitProvider({ children }) {
   return (
     <AssignBenefitContext.Provider value={value}>
       {children}
-      <AssignBenefitModal
-        key={request.id}
-        opened={request.opened}
-        socioId={request.socioId}
-        cuotaId={request.cuotaId}
-        onClose={close}
-        onSuccess={request.onSuccess ?? undefined}
-      />
+      {request.id > 0 && (
+        <Suspense fallback={null}>
+          <AssignBenefitModal
+            key={request.id}
+            opened={request.opened}
+            socioId={request.socioId}
+            cuotaId={request.cuotaId}
+            onClose={close}
+            onSuccess={request.onSuccess ?? undefined}
+          />
+        </Suspense>
+      )}
     </AssignBenefitContext.Provider>
   )
 }

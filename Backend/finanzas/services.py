@@ -1,3 +1,4 @@
+import logging
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -20,7 +21,16 @@ from .audit import (
     refund_entity,
     scholarship_entity,
 )
-from .generators import PERIOD_FORMAT, GeneradorItemsCuota, benefit_reason, exempt_category, scholarships_for_period
+from .generators import (
+    LOOKUP_PAUSE,
+    PERIOD_FORMAT,
+    GeneradorItemsCuota,
+    benefit_reason,
+    charges_cuota,
+    exempt_category,
+    pause_for,
+    scholarships_for_period,
+)
 from .models import (
     Beca,
     Comprobante,
@@ -45,12 +55,15 @@ from .models import (
     MovimientoCuenta,
     OVERDUE_CUOTA_STATES,
     Pago,
+    PausaCuotas,
     SecuenciaComprobante,
     TipoComprobanteChoices,
     TipoDevolucionChoices,
     TipoMovimientoChoices,
 )
 from .pdf_utils import format_amount, format_receipt_number
+
+logger = logging.getLogger(__name__)
 
 
 class CuotaDuplicadaError(Exception):
@@ -62,6 +75,10 @@ class SocioInactivoError(Exception):
 
 
 class CategoriaExentaError(Exception):
+    pass
+
+
+class CuotasPausadasError(Exception):
     pass
 
 
@@ -157,7 +174,10 @@ def lock_cuota_charge(cuota):
 
 
 @transaction.atomic
-def create_cuota(socio, period, first_due_date=None, second_due_date=None, configuration=None, today=None, user=None, apply_surcharges_on_creation=True):
+def create_cuota(
+    socio, period, first_due_date=None, second_due_date=None, configuration=None, today=None, user=None,
+    apply_surcharges_on_creation=True, pause=LOOKUP_PAUSE,
+):
     today = today or timezone.localdate()
     first_day = parse_period(period)
     period = first_day.strftime(PERIOD_FORMAT)
@@ -167,7 +187,10 @@ def create_cuota(socio, period, first_due_date=None, second_due_date=None, confi
         raise CategoriaExentaError(
             f"El jugador juega en la categoría {category.nombre}, exenta de pago; no corresponde generar cuota."
         )
-    items = GeneradorItemsCuota(socio, first_day, configuration).build_items()
+    pause = pause_for(first_day, pause)
+    if not charges_cuota(pause):
+        raise CuotasPausadasError(f"Las cuotas del período {period} están pausadas: no se cobran.")
+    items = GeneradorItemsCuota(socio, first_day, configuration, pause).build_items()
     if not items:
         raise SocioInactivoError("El socio no está activo; no corresponde generar cuota.")
 
@@ -232,7 +255,7 @@ def create_first_cuota(socio, today=None):
     for period in generation_periods(today):
         try:
             created.append(create_cuota(socio, period, today=today, apply_surcharges_on_creation=False))
-        except CuotaDuplicadaError:
+        except (CuotaDuplicadaError, CuotasPausadasError):
             continue
         except (SocioInactivoError, CategoriaExentaError):
             return None
@@ -247,7 +270,7 @@ def _ensure_player_cuota_for_period(socio, period, today):
     if cuota is None:
         try:
             return create_cuota(socio, period, today=today, apply_surcharges_on_creation=False)
-        except SocioInactivoError:
+        except (SocioInactivoError, CuotasPausadasError):
             return None
 
     cuota = lock_cuota(cuota.pk)
@@ -809,9 +832,14 @@ def generar_cuotas_mensuales(fecha=None, today=None, meses=CUOTA_WINDOW_MONTHS, 
         "items_sociales": 0,
         "items_deportivos": 0,
         "cuotas_exentas": 0,
+        "periodos_pausados": [],
     }
 
     for period in periods:
+        pause = PausaCuotas.for_period(period)
+        if not charges_cuota(pause):
+            result["periodos_pausados"].append(period)
+            continue
         configuration = ConfiguracionFinanciera.load(period)
         period_start = parse_period(period)
         for socio in socios:
@@ -822,7 +850,7 @@ def generar_cuotas_mensuales(fecha=None, today=None, meses=CUOTA_WINDOW_MONTHS, 
                 and not any(exc.periodo == period for exc in scholarship.exclusiones.all())
             ]
             try:
-                cuota = create_cuota(socio, period, configuration=configuration, today=today, user=user)
+                cuota = create_cuota(socio, period, configuration=configuration, today=today, user=user, pause=pause)
             except CuotaDuplicadaError:
                 result["cuotas_existentes"] += 1
                 continue
@@ -1319,7 +1347,7 @@ def discount_payment_items(cuotas, discount, socio, user):
 @transaction.atomic
 def register_payment(
     socio_id, cuota_ids, payment_methods, total, note="", user=None, late_fee_waiver=None, credit_note=None,
-    item_discount=None,
+    item_discount=None, validated_receipt=False, notify_receipt=True,
 ):
     """Registers a payment of cuotas. `credit_note` refunds, in the same operation, the excess of a
     payment reverted to be charged again: {comprobante_id, monto, medio_de_pago, motivo, responsable}.
@@ -1374,16 +1402,37 @@ def register_payment(
             user,
             account=account,
         )
-    try:
-        from configuracion.models import ConfiguracionGeneral
-        if ConfiguracionGeneral.load().notificar_comprobante_pago:
-            from django_q.tasks import async_task
-            transaction.on_commit(
-                lambda: async_task("finanzas.tasks.enviar_comprobante_pago_email", receipt.pk)
-            )
-    except Exception:
-        pass
+    if notify_receipt:
+        notify_payment_receipt(receipt, validated=validated_receipt)
     return payment, receipt
+
+
+RECEIPT_TASKS = {
+    "MAIL": "finanzas.tasks.enviar_comprobante_pago_email",
+    "WHATSAPP": "whatsapp.tasks.send_payment_receipt",
+}
+
+
+def receipt_channel(configuration, validated=False):
+    return configuration.canal_recibo_pago_validado if validated else configuration.canal_recibo_pago_manual
+
+
+def notify_payment_receipt(receipt, validated=False):
+    try:
+        from configuracion.models import CanalReciboChoices, ConfiguracionGeneral
+        from django_q.tasks import async_task
+        from whatsapp.queue import notification_channels
+
+        configuration = ConfiguracionGeneral.load()
+        channel = receipt_channel(configuration, validated)
+        if channel == CanalReciboChoices.NINGUNO:
+            return
+        channels = notification_channels(channel, configuration)
+        for channel in sorted(channels):
+            task = RECEIPT_TASKS[channel]
+            transaction.on_commit(lambda task=task: async_task(task, receipt.pk))
+    except Exception:
+        logger.exception("No se pudo programar el envío del comprobante %s", receipt.pk)
 
 
 @transaction.atomic
@@ -1401,15 +1450,7 @@ def register_income(socio_id, concept, payment_methods, total, user=None):
         entity=payment_entity(payment, receipt_code(receipt), income=True),
         detail={"pago_id": payment.pk, "medios": payment_methods_detail(payment_methods)},
     )
-    try:
-        from configuracion.models import ConfiguracionGeneral
-        if ConfiguracionGeneral.load().notificar_comprobante_pago:
-            from django_q.tasks import async_task
-            transaction.on_commit(
-                lambda: async_task("finanzas.tasks.enviar_comprobante_pago_email", receipt.pk)
-            )
-    except Exception:
-        pass
+    notify_payment_receipt(receipt)
     return payment, receipt
 
 
@@ -1689,6 +1730,47 @@ def apply_cuota_surcharges(cuota_id, today=None, configuration=None, user=None):
             cuota.movimiento.refresh_from_db(fields=["monto"])
         refresh_cuota_state(cuota, pending_amounts([cuota])[cuota.pk], today)
         return surcharges
+
+
+def late_fees_not_due(cuota, paid_on):
+    """Late fees of due dates that had not passed yet on the day the socio paid."""
+    if paid_on is None or has_active_payments(cuota):
+        return []
+    items = list(cuota.items.all())
+    if any(item.concepto == ConceptoItemChoices.CONDONACION_MORA for item in items):
+        return []
+    due_dates = {1: cuota.fecha_venc1, 2: cuota.fecha_venc2}
+    return [
+        item for item in items
+        if item.concepto == ConceptoItemChoices.MORA and not item.es_descuento
+        and item.vencimiento in due_dates and paid_on <= due_dates[item.vencimiento]
+    ]
+
+
+def on_time_pending(cuota, pending, paid_on):
+    return pending - sum((item.monto for item in late_fees_not_due(cuota, paid_on)), Decimal("0.00"))
+
+
+def drop_late_fees_not_due(cuota_id, paid_on, user=None):
+    cuota = lock_cuota(cuota_id)
+    fees = late_fees_not_due(cuota, paid_on)
+    if not fees:
+        return []
+    ItemCuota.objects.filter(pk__in=[item.pk for item in fees]).delete()
+    cuota.recargos_aplicados = min(item.vencimiento for item in fees) - 1
+    cuota.save(update_fields=["recargos_aplicados"])
+    sync_cuota_charge(cuota)
+    for item in fees:
+        record_transaction(
+            Accion.RECARGO_NO_CORRESPONDE,
+            f"{surcharge_reason(item.vencimiento)} de la cuota {cuota.periodo} quitado: se pagó el {paid_on:%d/%m/%Y}",
+            user,
+            socio=cuota.movimiento.cuenta_corriente.socio,
+            amount=item.monto,
+            entity=cuota_entity(cuota),
+            detail={"cuota_id": cuota.pk, "vencimiento": item.vencimiento, "fecha_pago": paid_on.isoformat()},
+        )
+    return fees
 
 
 def stale_state_filter(today):

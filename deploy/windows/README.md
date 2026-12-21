@@ -122,6 +122,10 @@ Para exponer la API y los archivos desde la PC del club sin abrir puertos en el 
 
 El archivo copiado desde `deploy/windows/Caddyfile` deja a Caddy escuchando en `:8080`, sirviendo `C:\documentacion-padron` (`/media/*`) y `staticfiles/` (`/static/*`), reenviando `/api/*` y `/admin/*` a Waitress (`127.0.0.1:8000`) y conservando el encabezado `X-Forwarded-Host` que envía Vercel.
 
+También comprime las respuestas (`encode zstd gzip`): los listados y reportes viajan entre 5 y 10 veces más livianos por la conexión del club.
+
+El script de actualización nocturna copia el `Caddyfile` del repositorio a `C:\tools\Caddyfile` cada vez que cambia, lo valida antes y reinicia `sgcub-caddy`. Si el archivo nuevo no es válido, deja la configuración anterior y lo anota en `C:\tools\update_sgcub.log`.
+
 ---
 
 ### Paso 5: Registrar los Servicios de Windows (arranque automático)
@@ -223,6 +227,14 @@ El script listo está en `C:\tools\actualizar_sgcub.ps1` (copiado de `deploy/win
 
 *(Alternativa si necesitan despliegue inmediato al mergear: GitHub Actions Self-Hosted Runner en Windows — solo recomendable si el repositorio es privado).*
 
+### Cuando cambia el script de actualización
+
+`C:\tools\actualizar_sgcub.ps1` es una copia: si `deploy/windows/actualizar_sgcub.ps1` cambia en el repositorio, hay que volver a copiarlo a mano (PowerShell como Administrador):
+
+```powershell
+Copy-Item C:\sgcub\deploy\windows\actualizar_sgcub.ps1 C:\tools\actualizar_sgcub.ps1 -Force
+```
+
 ---
 
 ## 5. Cómo actualizar manualmente (si hace falta en el día)
@@ -256,3 +268,69 @@ Si en el club se corta internet, el backend y PostgreSQL siguen funcionando loca
    ```
 2. Verificar que `C:\sgcub\.env` incluya `http://localhost:8080` en `CORS_ALLOWED_ORIGINS` y `CSRF_TRUSTED_ORIGINS`.
 3. `C:\tools\Caddyfile` ya sirve `C:\sgcub\Frontend\SGCUB\dist` en `:8080`. Guardando **`http://localhost:8080`** en favoritos de Chrome, pueden seguir operando en la PC principal aun sin internet.
+
+---
+
+## 7. WhatsApp Business (Cloud API de Meta)
+
+El sistema envía recibos, recordatorios y avisos por WhatsApp, y recibe comprobantes de transferencia en el número del club. Mientras WhatsApp no esté configurado, todos los avisos salen por email.
+
+### Requisitos en Meta
+- Número dedicado (chip prepago) registrado en la API, con el PIN de verificación en dos pasos guardado. Mantener el chip con saldo para no perder la línea.
+- Perfil del negocio completo, método de pago cargado en la cuenta de WhatsApp y, si Meta lo pide, el negocio verificado. Sin esto Meta bloquea los envíos; el estado aparece en **Configuración > Comunicaciones > Servicio de WhatsApp**.
+- Plantillas creadas y aprobadas en WhatsApp Manager (idioma `es_AR`, categoría Utilidad): `recibo_de_pago`, `aviso_vencimiento_cuota`, `documentacion_por_vencer`, `documentacion_vencida`, `documentacion_pendiente`, `aviso_cuotas_vencidas`, `aviso_deuda` y `comprobante_rechazado`. Si se cambia de cuenta de WhatsApp (por ejemplo, del número de prueba al definitivo), hay que crearlas de nuevo.
+
+### Variables en `C:\sgcub\.env`
+```ini
+WHATSAPP_ENABLED=True
+WHATSAPP_API_VERSION=v23.0
+WHATSAPP_ACCESS_TOKEN=<token permanente del usuario del sistema>
+WHATSAPP_PHONE_NUMBER_ID=<id del número>
+WHATSAPP_WABA_ID=<id de la cuenta de WhatsApp>
+WHATSAPP_APP_SECRET=<App Secret de la app de Meta>
+WHATSAPP_VERIFY_TOKEN=<texto libre, el mismo que se carga en Meta>
+RECEIPT_READER_PROVIDER=manual
+ALLOWED_HOSTS=localhost,127.0.0.1,<nombre-pc>.<red>.ts.net
+```
+Con `RECEIPT_READER_PROVIDER=manual` los comprobantes no se leen automáticamente: quedan pendientes y el monto, la fecha y el número de operación se cargan a mano al revisarlos. Después de cambiar el `.env`, reiniciar `sgcub-backend` y `sgcub-qcluster`.
+
+### Webhook
+1. El Funnel del Paso 2 ya publica la API, así que el webhook queda en `https://<nombre-pc>.<red>.ts.net/api/whatsapp/webhook/`.
+2. En la app de Meta, **WhatsApp > Configuración**, cargar esa URL y el `WHATSAPP_VERIFY_TOKEN`, y suscribir los campos `messages`, `message_template_status_update`, `template_category_update` y `phone_number_quality_update`.
+3. El webhook rechaza cualquier pedido sin la firma de Meta (`X-Hub-Signature-256`), por eso el `WHATSAPP_APP_SECRET` tiene que coincidir.
+
+### Puesta en marcha en el sistema
+1. **Configuración > Comunicaciones > Servicio de WhatsApp**: activar el envío, tocar **Sincronizar plantillas** y revisar que figuren aprobadas.
+2. Elegir el canal de cada aviso (Email, WhatsApp o ambos) y cargar el CBU y el alias del club para validar las transferencias.
+3. Activar **Procesar comprobantes recibidos por WhatsApp** si se quiere recibir pagos por ese medio. Los comprobantes quedan en **Finanzas > Comprobantes por WhatsApp** para aprobarlos o rechazarlos.
+
+### Tareas automáticas (qcluster)
+| Tarea | Frecuencia |
+|---|---|
+| Despacho de mensajes de WhatsApp | cada 5 minutos |
+| Sincronización de plantillas | diaria |
+| Reintento de comprobantes sin leer (solo con un lector automático) | cada hora |
+| Borrado de archivos de comprobantes resueltos (según los días de retención) | diaria |
+
+### Monitoreo
+- **Comunicaciones > WhatsApp** muestra la calidad del número, el límite diario de destinatarios, los mensajes de servicio usados en el mes (los primeros 1.000 son gratis) y el historial de envíos con su estado y tarifa.
+- Si la calidad baja a "Media" o "Baja", reducir los avisos masivos: Meta puede bajar el límite o pausar las plantillas.
+
+## 8. Registro de errores
+
+Cuando una pantalla muestra un error 500, el detalle técnico queda guardado en la PC del club:
+
+* `C:\sgcub\Backend\logs\errores.log`: errores del backend (pedidos desde el sistema).
+* `C:\sgcub\Backend\logs\errores_qcluster.log`: errores de las tareas automáticas.
+
+Cada archivo se rota al llegar a 5 MB y se guardan los últimos tres. Para usar otra carpeta, definir `LOG_DIR` en `C:\sgcub\.env`.
+
+## 9. Variables del `.env` desde el sistema
+
+El usuario administrador puede agregar variables a `C:\sgcub\.env` o reemplazar su valor desde **Configuración → Backup → Agregar claves**, sin ir a la PC del club. Pide una clave, nunca muestra los valores guardados y bloquea el acceso por 15 minutos después de 5 claves incorrectas.
+
+Al tocar **Finalizar carga**, el backend registra en el Programador de tareas la tarea `SGCUB-reiniciar-servicios` (cuenta SYSTEM) y la lanza. Esa tarea corre `C:\sgcub\deploy\windows\reiniciar_servicios.ps1`, que reinicia `sgcub-backend` y `sgcub-qcluster` y deja anotado el resultado en `C:\tools\update_sgcub.log`. El reinicio corre por fuera de los servicios porque NSSM corta todos los procesos que lanza un servicio cuando ese servicio se detiene. No cambia el modo de inicio de los servicios ni toca la actualización nocturna. Si hay un backup en curso, el reinicio se rechaza.
+
+Requisitos: los servicios tienen que correr con la cuenta LocalSystem (lo que NSSM usa por defecto) para poder crear la tarea, y debe existir `C:\tools\`.
+
+En la misma pantalla, **Registros del sistema** muestra con la misma clave las últimas líneas de `errores.log`, `errores_qcluster.log`, `C:\tools\update_sgcub.log` y la fecha de actualización de `C:\sgcub\Frontend\SGCUB\dist\index.html`, para saber si se compiló el frontend local.

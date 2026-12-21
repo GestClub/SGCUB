@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import usePersonaSearch from '../../hooks/usePersonaSearch'
 import useRegisterPayment from '../../hooks/useRegisterPayment'
-import { formatDni } from '../personas/format'
+import { formatDni } from '../personas/dni'
 import { notifyCajaChanged } from '../finanzas/cajaEvents'
 
 const LISTBOX_ID = 'header-search-results'

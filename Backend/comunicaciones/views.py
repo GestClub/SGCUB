@@ -2,7 +2,7 @@ import logging
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiExample, extend_schema
@@ -13,7 +13,7 @@ from rest_framework.response import Response
 
 from configuracion.models import ConfiguracionGeneral
 from finanzas.pdf_utils import format_phone
-from padron.models import ESTADO_ADMINISTRATIVO_ACTIVO, Socio
+from padron.models import ESTADO_ADMINISTRATIVO_ACTIVO, Socio, VinculoFamiliar
 
 from .models import CanalNotificacion, EnvioNotificacion, EstadoNotificacion, Notificacion
 from .serializers import EnvioNotificacionSerializer, NotificacionSerializer
@@ -234,10 +234,12 @@ def opciones_comunicacion(request):
 @api_view(["GET", "POST"])
 def notificacion_list_create(request):
     if request.method == "GET":
+        envios = EnvioNotificacion.objects.select_related("socio__persona", "socio__jugador").prefetch_related(
+            Prefetch("socio__jugador__vinculos_familiares", queryset=VinculoFamiliar.objects.select_related("persona"))
+        ).order_by("pk")
         notificaciones = (
             Notificacion.objects.select_related("usuario")
-            .prefetch_related("envios__socio__persona")
-            .all()
+            .prefetch_related(Prefetch("envios", queryset=envios))
             .order_by("-fecha_creacion")
         )
         canal = request.query_params.get("canal")
@@ -461,3 +463,153 @@ def envio_notificacion_detail(request, pk):
 
     envio.delete()
     return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+NOTICE_CATEGORIES = {"COMUNICADO": "MARKETING"}
+
+
+def _notice_ids(value):
+    from whatsapp.notices import NoticeError
+
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list):
+        raise NoticeError("Se esperaba una lista de identificadores.")
+    try:
+        return [int(item) for item in value]
+    except (TypeError, ValueError):
+        raise NoticeError("Los identificadores deben ser números.")
+
+
+def _notice_request(data):
+    return {
+        "channel": str(data.get("canal") or ""),
+        "usage": str(data.get("uso") or ""),
+        "socio_ids": _notice_ids(data.get("socios")),
+        "cuota_ids": _notice_ids(data.get("cuotas")),
+        "text": str(data.get("texto") or ""),
+        "subject": str(data.get("asunto") or ""),
+    }
+
+
+def _public_recipient(recipient):
+    return {key: value for key, value in recipient.items() if key not in ("envio", "parametros")}
+
+
+@extend_schema(tags=["Comunicaciones / Avisos"], summary="Tipos de aviso y si se pueden enviar por cada medio")
+@api_view(["GET"])
+def notice_types(request):
+    from .models import TipoAviso
+    from .notices import notice_availability, notice_models
+
+    return Response([
+        {
+            "uso": usage,
+            "nombre": label,
+            "categoria": NOTICE_CATEGORIES.get(usage, "UTILITY"),
+            "canales": notice_availability(usage),
+            "modelos": notice_models(usage),
+        }
+        for usage, label in TipoAviso.choices
+    ])
+
+
+@extend_schema(tags=["Comunicaciones / Avisos"], summary="Vista previa de un aviso: ejemplo, destinatarios y excluidos")
+@api_view(["POST"])
+def notice_preview(request):
+    from whatsapp.notices import NoticeError
+
+    from .models import TipoAviso
+    from .notices import notice_availability, prepare_notice
+
+    try:
+        data = _notice_request(request.data)
+        recipients, excluded = prepare_notice(
+            data["channel"], data["usage"], data["socio_ids"], data["cuota_ids"], data["text"], data["subject"]
+        )
+    except NoticeError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    public = [_public_recipient(recipient) for recipient in recipients]
+    return Response({
+        "canal": data["channel"],
+        "uso": data["usage"],
+        "uso_display": TipoAviso(data["usage"]).label,
+        "no_disponible": notice_availability(data["usage"]).get(data["channel"], ""),
+        "ejemplo": public[0] if public else None,
+        "destinatarios": public,
+        "excluidos": excluded,
+    })
+
+
+@extend_schema(tags=["Comunicaciones / Avisos"], summary="Envía un aviso por email o WhatsApp")
+@api_view(["POST"])
+def notice_send(request):
+    from whatsapp.notices import NoticeError
+
+    from .notices import send_notice
+
+    user = request.user if request.user.is_authenticated else None
+    try:
+        data = _notice_request(request.data)
+        notificacion, recipients, excluded = send_notice(
+            data["channel"], data["usage"], data["socio_ids"], data["cuota_ids"], user, data["text"], data["subject"]
+        )
+    except NoticeError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(
+        {"id": notificacion.pk, "enviados": len(recipients), "excluidos": len(excluded)},
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@extend_schema(
+    tags=["Comunicaciones / Avisos"],
+    summary="Destinatarios posibles de un aviso, con filtros",
+    description=(
+        "uso: tipo de aviso. Filtros: entidad (socios, jugadores, todos), categoria (ids, none o gender:M/F, "
+        "incluye la categoría secundaria), liga (ids), edad_min, edad_max, financiero (al_dia, por_vencer, vencido), "
+        "documental (al_dia, por_vencer, inhabilitada) y periodo (solo para el recordatorio de cuota). No incluye docentes."
+    ),
+)
+@api_view(["GET"])
+def notice_recipient_list(request):
+    from padron.reports import ReportFilterError
+
+    from .recipients import notice_recipients, parse_recipient_filters
+
+    try:
+        filters = parse_recipient_filters(request.query_params)
+    except ReportFilterError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    rows = notice_recipients(filters)
+    data = {"uso": filters["usage"]}
+    if filters["usage"] == "RECORDATORIO_CUOTA":
+        periods = sorted({row["periodo"] for row in rows})
+        period = filters["period"] or (periods[0] if periods else "")
+        rows = [row for row in rows if row["periodo"] == period]
+        data.update(periodos=periods, periodo=period)
+    return Response({**data, "total": len(rows), "filas": rows})
+
+
+@extend_schema(tags=["Comunicaciones / Plantillas de email"], summary="Plantillas de email de los avisos")
+@api_view(["GET"])
+def email_template_list(request):
+    from .notices import email_templates, serialize_email_template
+
+    return Response([serialize_email_template(template) for template in email_templates()])
+
+
+@extend_schema(tags=["Comunicaciones / Plantillas de email"], summary="Edita el asunto y el texto de una plantilla de email")
+@api_view(["PATCH"])
+def email_template_detail(request, uso):
+    from .models import TipoAviso
+    from .notices import EmailTemplateError, serialize_email_template, update_email_template
+
+    if uso not in TipoAviso.values:
+        return Response({"detail": "La plantilla no existe."}, status=status.HTTP_404_NOT_FOUND)
+    user = request.user if request.user.is_authenticated else None
+    try:
+        template = update_email_template(uso, request.data.get("asunto"), request.data.get("cuerpo"), user)
+    except EmailTemplateError as exc:
+        return Response(exc.errors, status=status.HTTP_400_BAD_REQUEST)
+    return Response(serialize_email_template(template))

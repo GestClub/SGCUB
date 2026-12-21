@@ -316,6 +316,22 @@ class PadronDocumentalTests(APITestCase):
         self.assertFalse(docente_data["menor"])
         self.assertEqual(docente_data["contactos"], [])
 
+    def test_el_familiar_que_recibe_las_notificaciones_va_primero(self):
+        menor = self.jugador("72000111")
+        menor.socio.persona.fecha_nacimiento = timezone.localdate() - timedelta(days=365 * 10)
+        menor.socio.persona.save()
+        madre = Persona.objects.create(nombre="Laura", apellido="Alfa", dni="72000112", telefono="2215552222")
+        tia = Persona.objects.create(nombre="Ana", apellido="Zeta", dni="72000113", telefono="2215551111")
+        VinculoFamiliar.objects.create(persona=madre, jugador=menor, relacion="Madre", responsable_legal=True)
+        VinculoFamiliar.objects.create(persona=tia, jugador=menor, relacion="Tía", remitente_notificaciones=True)
+
+        jugador = self.persona(self.padron(), f"jugador-{menor.pk}")
+
+        self.assertEqual(
+            [(contacto["nombre"], contacto["remitente_notificaciones"]) for contacto in jugador["contactos"]],
+            [("Ana", True), ("Laura", False)],
+        )
+
     def test_estado_documental_por_persona_toma_el_mas_grave(self):
         sin_documentos = self.jugador("72000001").socio.persona
         con_vencido = self.jugador("72000002").socio.persona
@@ -1002,3 +1018,106 @@ class CategoriaZipDownloadTests(APITestCase):
             nombres = z.namelist()
             self.assertEqual(len(nombres), 1)
             self.assertIn("Gomez_Pedro", nombres[0])
+
+
+@override_settings(WHATSAPP_ENABLED=True, WHATSAPP_ACCESS_TOKEN="token", WHATSAPP_PHONE_NUMBER_ID="PN", WHATSAPP_WABA_ID="WABA")
+class DocumentAlertChannelTest(APITestCase):
+    def setUp(self):
+        from configuracion.models import ConfiguracionGeneral
+        from padron.models import EstadoAdministrativo, Persona, Socio
+
+        EstadoDocumento.objects.get_or_create(nombre="Vigente")
+        EstadoDocumento.objects.get_or_create(nombre="Vencido")
+        estado, _ = EstadoAdministrativo.objects.get_or_create(nombre="Activo")
+        self.persona = Persona.objects.create(
+            nombre="Lia", apellido="Doc", dni="45111222", email="lia@example.com", telefono="2215551234",
+        )
+        self.socio = Socio.objects.create(persona=self.persona, estado_administrativo=estado)
+        self.tipo = TipoDocumento.objects.create(nombre="Apto Físico", requiere_vencimiento=True)
+        self.config = ConfiguracionGeneral.load()
+        self.config.dias_notificar_documentacion = 30
+        self.config.whatsapp_habilitado = True
+        self.config.save()
+
+    def create_document(self, days):
+        return Documento.objects.create(
+            persona=self.persona, tipo_documento=self.tipo, fecha_vencimiento=timezone.now() + timedelta(days=days),
+        )
+
+    def deliveries(self):
+        return EnvioNotificacion.objects.filter(socio=self.socio)
+
+    def test_alert_is_sent_within_the_window_and_only_once(self):
+        from .tasks import refresh_document_states
+
+        document = self.create_document(20)
+        first = refresh_document_states()
+        second = refresh_document_states()
+
+        document.refresh_from_db()
+        self.assertEqual((first["alertas_enviadas"], second["alertas_enviadas"]), (1, 0))
+        self.assertTrue(document.alerta_previa_enviada)
+        self.assertEqual(self.deliveries().count(), 1)
+
+    def test_documents_outside_the_window_are_not_notified(self):
+        from .tasks import refresh_document_states
+
+        self.create_document(45)
+
+        self.assertEqual(refresh_document_states()["alertas_enviadas"], 0)
+
+    def test_disabled_toggle_sends_nothing(self):
+        from .tasks import refresh_document_states
+
+        self.config.notificar_documentacion_por_vencer = False
+        self.config.save()
+        self.create_document(20)
+
+        self.assertEqual(refresh_document_states()["alertas_enviadas"], 0)
+        self.assertFalse(self.deliveries().exists())
+
+    def test_whatsapp_channel_stores_document_data(self):
+        from comunicaciones.models import CanalNotificacion
+        from .tasks import refresh_document_states
+
+        self.config.canal_documentacion_por_vencer = "WHATSAPP"
+        self.config.save()
+        document = self.create_document(20)
+        refresh_document_states()
+
+        delivery = self.deliveries().get()
+        self.assertEqual(delivery.canal, CanalNotificacion.WHATSAPP)
+        self.assertEqual(
+            (delivery.datos_whatsapp["documento"], delivery.datos_whatsapp["vencido"], delivery.datos_whatsapp["vencimiento"]),
+            ("Apto Físico", False, timezone.localtime(document.fecha_vencimiento).strftime("%d/%m/%Y")),
+        )
+
+    def test_both_channels_queue_email_and_whatsapp(self):
+        from comunicaciones.models import CanalNotificacion
+        from .tasks import refresh_document_states
+
+        self.config.canal_documentacion_por_vencer = "AMBOS"
+        self.config.save()
+        self.create_document(20)
+        refresh_document_states()
+
+        self.assertEqual(set(self.deliveries().values_list("canal", flat=True)), {CanalNotificacion.MAIL, CanalNotificacion.WHATSAPP})
+
+
+class PendingDocumentsTextTest(APITestCase):
+    def test_lists_missing_and_expired_documents(self):
+        from padron.models import Persona
+
+        from .services import pending_documents_text
+
+        persona = Persona.objects.create(nombre="Tomás", apellido="Ruiz", dni="46111222")
+        TipoDocumento.objects.create(nombre="DNI escaneado", obligatorio=True)
+        apto = TipoDocumento.objects.create(nombre="Apto Físico", requiere_vencimiento=True)
+        TipoDocumento.objects.create(nombre="Solo docentes", obligatorio=True, aplica_jugador=False)
+        vencimiento = timezone.now() - timedelta(days=3)
+        Documento.objects.create(persona=persona, tipo_documento=apto, fecha_vencimiento=vencimiento)
+
+        self.assertEqual(
+            pending_documents_text(persona),
+            f"Apto Físico (vencido el {timezone.localtime(vencimiento):%d/%m/%Y}), DNI escaneado (sin presentar)",
+        )

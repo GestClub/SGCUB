@@ -1,5 +1,6 @@
 from django.db import models as django_models, transaction
-from django.db.models import BooleanField, Count, Exists, ExpressionWrapper, OuterRef, Prefetch, ProtectedError, Q
+from django.db.models import BooleanField, Count, Exists, ExpressionWrapper, IntegerField, OuterRef, Prefetch, ProtectedError, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -23,8 +24,10 @@ from .models import CargoDocente, Persona, Socio, Categoria, Jugador, Docente, E
 from .serializers import (
     CargoDocenteSerializer,
     DocenteCategoriaSerializer,
+    PersonaBusquedaSerializer,
     PersonaSerializer,
     SocioListSerializer,
+    SocioOpcionSerializer,
     SocioSerializer,
     CategoriaSerializer,
     CategoriaListSerializer,
@@ -35,6 +38,7 @@ from .serializers import (
     JugadorSerializerDetail,
     DocenteSerializer,
     DocenteTableSerializer,
+    DocenteOpcionSerializer,
     VinculoFamiliarSerializer,
     EstadoAdministrativoSerializer,
     GeneroSerializer,
@@ -50,7 +54,9 @@ from .serializers import (
 )
 
 PERSONA_SEARCH_LIMIT = 10
+DNI_PREFIX_SEARCH_LIMIT = 5
 LIST_VIEW = "listado"
+OPTIONS_VIEW = "opciones"
 
 
 def request_user(request):
@@ -70,8 +76,9 @@ def talle_sort_key(nombre):
     return (2, 0, name)
 
 
-def invalid_view_response():
-    return Response({"vista": f"Debe ser '{LIST_VIEW}'."}, status=status.HTTP_400_BAD_REQUEST)
+def invalid_view_response(*views):
+    allowed = " o ".join(f"'{view}'" for view in (views or (LIST_VIEW,)))
+    return Response({"vista": f"Debe ser {allowed}."}, status=status.HTTP_400_BAD_REQUEST)
 
 
 @extend_schema(tags=["Padron / Genero"], request=GeneroSerializer, responses=GeneroSerializer)
@@ -192,36 +199,47 @@ def estado_administrativo_detail(request, pk):
     return Response(serializer.data)
 
 
+def search_personas(text):
+    links = VinculoFamiliar.objects.select_related("jugador__socio__persona", "docente__persona")
+    people = Persona.objects.select_related("socio__jugador", "docente").prefetch_related(
+        Prefetch("vinculos_familiares", queryset=links)
+    ).annotate(
+        normalized_name=normalized_field("nombre"),
+        normalized_surname=normalized_field("apellido"),
+    )
+    for term in normalize_text(text).split():
+        term_filter = (
+            Q(dni__startswith=term)
+            | Q(normalized_name__contains=term)
+            | Q(normalized_surname__contains=term)
+        )
+        if term.isdigit():
+            term_filter |= Q(socio__numero_socio=int(term))
+        people = people.filter(term_filter)
+    return people.order_by("apellido", "nombre")[:PERSONA_SEARCH_LIMIT]
+
+
 @extend_schema(tags=["Padron / Persona"], request=PersonaSerializer, responses=PersonaSerializer)
 @api_view(["GET", "POST"])
 @parser_classes([MultiPartParser, FormParser, JSONParser])
 def persona_list_create(request):
     if request.method == "GET":
-        people = Persona.objects.select_related(
-            "genero", "domicilio__localidad", "domicilio__barrio", "socio__jugador", "docente"
-        ).prefetch_related("vinculos_familiares__jugador__socio__persona", "vinculos_familiares__docente__persona")
         dni = request.query_params.get("dni")
         dni_prefix = request.query_params.get("dni_prefix")
         search = request.query_params.get("q", "").strip()
+        if not dni and dni_prefix:
+            people = Persona.objects.select_related("socio__jugador", "docente")
+            people = people.filter(dni__startswith=dni_prefix).order_by("dni")[:DNI_PREFIX_SEARCH_LIMIT]
+            return Response(PersonaBusquedaSerializer(people, many=True).data)
+        if not dni and search:
+            return Response(PersonaBusquedaSerializer(
+                search_personas(search), many=True, context={"include_links": True}
+            ).data)
+        people = Persona.objects.select_related(
+            "genero", "domicilio__localidad", "domicilio__barrio", "socio__jugador", "docente"
+        ).prefetch_related("vinculos_familiares__jugador__socio__persona", "vinculos_familiares__docente__persona")
         if dni:
             people = people.filter(dni=dni)
-        elif dni_prefix:
-            people = people.filter(dni__startswith=dni_prefix).order_by("dni")[:5]
-        elif search:
-            people = people.annotate(
-                normalized_name=normalized_field("nombre"),
-                normalized_surname=normalized_field("apellido"),
-            )
-            for term in normalize_text(search).split():
-                term_filter = (
-                    Q(dni__startswith=term)
-                    | Q(normalized_name__contains=term)
-                    | Q(normalized_surname__contains=term)
-                )
-                if term.isdigit():
-                    term_filter |= Q(socio__numero_socio=int(term))
-                people = people.filter(term_filter)
-            people = people.order_by("apellido", "nombre")[:PERSONA_SEARCH_LIMIT]
         serializer = PersonaSerializer(people, many=True, context={"request": request})
         return Response(serializer.data)
 
@@ -282,9 +300,9 @@ def persona_detail(request, pk):
 def socio_list_create(request):
     if request.method == "GET":
         view = request.query_params.get("vista")
-        if view not in (None, LIST_VIEW):
-            return invalid_view_response()
-        if view == LIST_VIEW:
+        if view not in (None, LIST_VIEW, OPTIONS_VIEW):
+            return invalid_view_response(LIST_VIEW, OPTIONS_VIEW)
+        if view in (LIST_VIEW, OPTIONS_VIEW):
             members = Socio.objects.select_related("persona", "estado_administrativo", "jugador__estado")
         else:
             members = Socio.objects.select_related(
@@ -298,6 +316,8 @@ def socio_list_create(request):
                 Q(estado_administrativo__nombre=ESTADO_ADMINISTRATIVO_ACTIVO) & ~Q(jugador__estado__nombre=ESTADO_DEPORTIVO_ACTIVO)
             )
             members = members.exclude(members_only) if is_player == "true" else members.filter(members_only)
+        if view == OPTIONS_VIEW:
+            return Response(SocioOpcionSerializer(members, many=True).data)
         if view == LIST_VIEW:
             members = list(members)
             context = {"request": request, "account_summaries": account_debt_summaries([member.pk for member in members])}
@@ -372,11 +392,16 @@ def players_have_documentation(group_field):
     return ExpressionWrapper(Exists(has_photo) | Exists(has_doc), output_field=BooleanField())
 
 
+def count_subquery(queryset, field):
+    counts = queryset.filter(**{field: OuterRef("pk")}).order_by().values(field).annotate(total=Count("pk")).values("total")
+    return Coalesce(Subquery(counts, output_field=IntegerField()), 0)
+
+
 def _categories_with_counts():
     return Categoria.objects.annotate(
-        main_players_count=Count("jugadores", distinct=True),
-        secondary_players_count=Count("jugadores_secundarios", distinct=True),
-        cantidad_docentes=Count("docentes_categoria", distinct=True),
+        main_players_count=count_subquery(Jugador.objects.all(), "categoria"),
+        secondary_players_count=count_subquery(Jugador.objects.all(), "categoria_secundaria"),
+        cantidad_docentes=count_subquery(DocenteCategoria.objects.all(), "categoria"),
         tiene_documentacion=players_have_documentation("categoria"),
     )
 
@@ -610,13 +635,15 @@ def jugador_detail(request, pk):
 def docente_list_create(request):
     if request.method == "GET":
         view = request.query_params.get("vista")
-        if view not in (None, LIST_VIEW):
-            return invalid_view_response()
-        if view == LIST_VIEW:
+        if view not in (None, LIST_VIEW, OPTIONS_VIEW):
+            return invalid_view_response(LIST_VIEW, OPTIONS_VIEW)
+        if view in (LIST_VIEW, OPTIONS_VIEW):
             teachers = list(Docente.objects.select_related("persona", "estado").prefetch_related(
                 "categorias_docente__cargo",
                 "categorias_docente__categoria",
             ))
+            if view == OPTIONS_VIEW:
+                return Response(DocenteOpcionSerializer(teachers, many=True).data)
             context = {
                 "request": request,
                 "document_statuses": documentation_statuses([teacher.persona_id for teacher in teachers], PERFIL_DOCENTE),
@@ -821,11 +848,9 @@ def obra_social_detail(request, pk):
 
 def leagues_with_counts():
     return Liga.objects.annotate(
-        total_jugadores=Count("jugadores", distinct=True),
-        jugadores_visibles=Count(
-            "jugadores",
-            filter=Q(jugadores__socio__estado_administrativo__nombre=ESTADO_ADMINISTRATIVO_ACTIVO),
-            distinct=True,
+        total_jugadores=count_subquery(Jugador.objects.all(), "ligas"),
+        jugadores_visibles=count_subquery(
+            Jugador.objects.filter(socio__estado_administrativo__nombre=ESTADO_ADMINISTRATIVO_ACTIVO), "ligas"
         ),
         tiene_documentacion=players_have_documentation("ligas"),
     )

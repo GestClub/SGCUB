@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { getComunicacionesKPIs, getContactosMail, getHistorialNotificaciones } from '../api/comunicaciones'
 import { getSocios } from '../api/socios'
+import { OPTIONS_VIEW } from '../api/listView'
 import ComunicacionesKPIs from '../components/comunicaciones/ComunicacionesKPIs'
 import { deliveryBreakdown, deliveryCounts } from '../components/comunicaciones/deliveryStates'
-import { EMAIL_NEW_PATH, emailDetailPath } from '../components/comunicaciones/emailRoutes'
+import { emailDetailPath } from '../components/comunicaciones/emailRoutes'
+import { NEW_NOTICE_PATH } from '../components/comunicaciones/newNotice'
 import { mailContactsMap } from '../components/comunicaciones/mailContacts'
 import ExcludedListModal from '../components/comunicaciones/ExcludedListModal'
 import HistorialComunicacionesTable from '../components/comunicaciones/HistorialComunicacionesTable'
@@ -97,7 +99,7 @@ export default function HistorialComunicaciones() {
       const [kpisRes, notifRes, sociosRes, contactsRes] = await Promise.allSettled([
         getComunicacionesKPIs(),
         getHistorialNotificaciones(),
-        getSocios(),
+        getSocios({ view: OPTIONS_VIEW }),
         getContactosMail(),
       ])
 
@@ -188,7 +190,7 @@ export default function HistorialComunicaciones() {
           <PrimaryButton
             type="button"
             icon="send"
-            onClick={() => navigate(EMAIL_NEW_PATH)}
+            onClick={() => navigate(NEW_NOTICE_PATH, { state: { channel: 'MAIL' } })}
           >
             Nuevo envío
           </PrimaryButton>

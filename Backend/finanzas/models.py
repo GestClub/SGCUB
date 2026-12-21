@@ -152,6 +152,13 @@ class ItemCuota(models.Model):
         blank=True,
     )
     vencimiento = models.PositiveSmallIntegerField(null=True, blank=True)
+    pausa_cuotas = models.ForeignKey(
+        "PausaCuotas",
+        on_delete=models.PROTECT,
+        related_name="items_generados",
+        null=True,
+        blank=True,
+    )
     fecha_creacion = models.DateTimeField(default=timezone.now, null=True, blank=True)
     estado = models.CharField(
         max_length=20,
@@ -716,6 +723,96 @@ class ExclusionBeca(models.Model):
 
     def __str__(self):
         return f"Exclusión de beca {self.beca_id} - {self.periodo}"
+
+
+class ModoPausaCuotasChoices(models.TextChoices):
+    SOLO_SOCIAL = "SoloSocial", "Solo cuota social"
+    SIN_CUOTA = "SinCuota", "Sin cuota"
+
+
+class EstadoPausaCuotasChoices(models.TextChoices):
+    VIGENTE = "Vigente", "Vigente"
+    CANCELADA = "Cancelada", "Cancelada"
+
+
+class PausaCuotas(models.Model):
+    """Periods in which the club charges only the social cuota or no cuota at all. Member and player
+    states are never changed: generation reads the pause, so charging goes back to normal on its own."""
+
+    pausa_cuotas_id = models.AutoField(primary_key=True)
+    modo = models.CharField(max_length=20, choices=ModoPausaCuotasChoices.choices)
+    periodo_desde = models.CharField(max_length=7)
+    periodo_hasta = models.CharField(max_length=7, null=True, blank=True)
+    aplicar_beneficios = models.BooleanField(default=True)
+    motivo = models.CharField(max_length=200)
+    autorizado_por = models.CharField(max_length=120, blank=True)
+    estado = models.CharField(
+        max_length=20,
+        choices=EstadoPausaCuotasChoices.choices,
+        default=EstadoPausaCuotasChoices.VIGENTE,
+    )
+    en_proceso = models.BooleanField(default=False)
+    fecha_creacion = models.DateTimeField(default=timezone.now)
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="pausas_cuotas",
+        null=True,
+        blank=True,
+    )
+    fecha_reanudacion = models.DateTimeField(null=True, blank=True)
+    motivo_reanudacion = models.CharField(max_length=200, blank=True)
+    reanudado_por = models.CharField(max_length=120, blank=True)
+    usuario_reanudacion = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="pausas_cuotas_reanudadas",
+        null=True,
+        blank=True,
+    )
+    items_suspendidos = models.ManyToManyField(
+        ItemCuota,
+        related_name="pausas_que_lo_suspendieron",
+        blank=True,
+    )
+
+    class Meta:
+        db_table = "pausa_cuotas"
+        ordering = ["-periodo_desde", "-pk"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(periodo_hasta__isnull=True) | models.Q(periodo_hasta__gte=models.F("periodo_desde")),
+                name="pausa_cuotas_hasta_posterior_a_desde",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Pausa de cuotas desde {self.periodo_desde}"
+
+    @classmethod
+    def in_force(cls):
+        return cls.objects.filter(estado=EstadoPausaCuotasChoices.VIGENTE)
+
+    @classmethod
+    def overlapping(cls, first_period, last_period=None):
+        pauses = cls.in_force().filter(models.Q(periodo_hasta__isnull=True) | models.Q(periodo_hasta__gte=first_period))
+        return pauses if last_period is None else pauses.filter(periodo_desde__lte=last_period)
+
+    @classmethod
+    def for_period(cls, period):
+        key = period_key(period)
+        return cls.overlapping(key, key).first()
+
+    @property
+    def charges_benefits(self):
+        return self.modo == ModoPausaCuotasChoices.SOLO_SOCIAL and self.aplicar_beneficios
+
+    def covers(self, period):
+        return (
+            self.estado == EstadoPausaCuotasChoices.VIGENTE
+            and self.periodo_desde <= period
+            and (self.periodo_hasta is None or period <= self.periodo_hasta)
+        )
 
 
 class TipoTareaCuotaChoices(models.TextChoices):

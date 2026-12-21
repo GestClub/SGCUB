@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { OPTIONS_VIEW } from '../../api/listView'
 import useSocio from '../../hooks/useSocio'
 import { formatDni, formatNumber, isActiveStatus } from '../personas/format'
 import { matchesSearch } from '../shared/search'
@@ -45,9 +46,10 @@ function SocioPicker({
   includeInactive = false,
   description = 'Buscá por nombre, apellido, DNI o número de socio.',
   placeholder = 'Nombre, DNI o N° de socio',
+  initialQuery = '',
 }) {
-  const { socios, isLoading, error } = useSocio()
-  const [query, setQuery] = useState('')
+  const { socios, isLoading, error } = useSocio({ view: OPTIONS_VIEW })
+  const [query, setQuery] = useState(initialQuery)
   const [isOpen, setIsOpen] = useState(true)
   const containerRef = useRef(null)
 

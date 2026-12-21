@@ -19,6 +19,7 @@ class AccionAuditoriaChoices(models.TextChoices):
     CUOTA_REPROGRAMADA = "CuotaReprogramada", "Cuota reprogramada"
     CUOTA_ELIMINADA = "CuotaEliminada", "Cuota eliminada"
     RECARGO_APLICADO = "RecargoAplicado", "Recargo por mora aplicado"
+    RECARGO_NO_CORRESPONDE = "RecargoNoCorresponde", "Recargo por mora quitado: pagó en término"
     CONDONACION_MORA = "CondonacionMora", "Recargo por mora condonado"
     DESCUENTO_ASIGNADO = "DescuentoAsignado", "Descuento asignado"
     DESCUENTO_MODIFICADO = "DescuentoModificado", "Descuento modificado"
@@ -30,6 +31,8 @@ class AccionAuditoriaChoices(models.TextChoices):
     CONFIGURACION_VERSIONADA = "ConfiguracionVersionada", "Nueva versión de la configuración financiera"
     CONFIGURACION_REVERTIDA = "ConfiguracionRevertida", "Versión de la configuración financiera revertida"
     CONFIGURACION_MODIFICADA = "ConfiguracionModificada", "Configuración modificada"
+    PAUSA_CUOTAS_CREADA = "PausaCuotasCreada", "Pausa de cuotas programada"
+    PAUSA_CUOTAS_REANUDADA = "PausaCuotasReanudada", "Cobro normal de cuotas reanudado"
     CATEGORIA_EXENCION = "CategoriaExencion", "Exención de pago de categoría modificada"
     CATALOGO_ALTA = "CatalogoAlta", "Alta en catálogo"
     CATALOGO_MODIFICADO = "CatalogoModificado", "Catálogo modificado"
@@ -52,6 +55,11 @@ class AccionAuditoriaChoices(models.TextChoices):
     DOCENTE_ALTA = "DocenteAlta", "Alta de docente"
     DOCENTE_BAJA = "DocenteBaja", "Baja de docente"
     DOCENTE_REACTIVADO = "DocenteReactivado", "Docente reactivado"
+    COMPROBANTE_WHATSAPP_APROBADO = "ComprobanteWhatsAppAprobado", "Comprobante de WhatsApp aprobado"
+    COMPROBANTE_WHATSAPP_RECHAZADO = "ComprobanteWhatsAppRechazado", "Comprobante de WhatsApp rechazado"
+    COMPROBANTE_WHATSAPP_DESCARTADO = "ComprobanteWhatsAppDescartado", "Archivo de WhatsApp descartado: no es un comprobante"
+    VARIABLE_ENTORNO_GUARDADA = "VariableEntornoGuardada", "Variable de entorno guardada"
+    SERVICIOS_REINICIADOS = "ServiciosReiniciados", "Reinicio de servicios pedido"
 
 
 class EntidadAuditoriaChoices(models.TextChoices):
@@ -62,11 +70,13 @@ class EntidadAuditoriaChoices(models.TextChoices):
     CUOTA = "Cuota", "Cuota"
     CONFIGURACION_FINANCIERA = "ConfiguracionFinanciera", "Configuración financiera"
     CONFIGURACION_GENERAL = "ConfiguracionGeneral", "Configuración general"
+    PAUSA_CUOTAS = "PausaCuotas", "Pausa de cuotas"
     CATALOGO = "Catalogo", "Catálogo"
     CATEGORIA = "Categoria", "Categoría"
     SOCIO = "Socio", "Socio"
     JUGADOR = "Jugador", "Jugador"
     DOCENTE = "Docente", "Docente"
+    COMPROBANTE_WHATSAPP = "ComprobanteWhatsApp", "Comprobante recibido por WhatsApp"
 
 
 class EventoAuditoriaQuerySet(models.QuerySet):

@@ -4,7 +4,7 @@ from statistics import mean
 from django.db.models import Q
 from django.utils import timezone
 
-from documental.services import build_padron_documental, is_minor
+from documental.services import documentation_overview, is_minor
 from padron.contacts import family_contacts
 from finanzas.models import OVERDUE_CUOTA_STATES, Cuota
 from finanzas.services import pending_amounts
@@ -89,12 +89,16 @@ def is_active(profile):
     return profile is not None and not profile.is_inactive
 
 
+def valid_age(age):
+    return age if age is not None and age >= 0 else None
+
+
 def range_of(value, ranges):
-    return next(key for key, _, low, high in ranges if value >= low and (high is None or value <= high))
+    return next((key for key, _, low, high in ranges if value >= low and (high is None or value <= high)), None)
 
 
 def age_range_of(age):
-    return NO_DATA if age is None else range_of(age, AGE_RANGES)
+    return NO_DATA if age is None else range_of(age, AGE_RANGES) or NO_DATA
 
 
 def full_years(start, end):
@@ -165,7 +169,7 @@ def leave_date_of(member, teacher):
 
 def documentation_by_person():
     enabled = {}
-    for persona in build_padron_documental()["personas"]:
+    for persona in documentation_overview():
         enabled[persona["persona_id"]] = enabled.get(persona["persona_id"], True) and persona["habilitado"]
     return {persona_id: ENABLED if value else DISABLED for persona_id, value in enabled.items()}
 
@@ -183,7 +187,7 @@ def build_row(persona, documentation, today):
     if role == PARTIAL_LEAVE:
         player = None
 
-    age = age_from(persona.fecha_nacimiento)
+    age = valid_age(age_from(persona.fecha_nacimiento))
     seniority = seniority_of(member, today)
     locality = getattr(persona.domicilio, "localidad", None)
     health_insurance = player.obra_social.strip() if player is not None else ""
@@ -486,7 +490,6 @@ def debtors_among(persona_ids):
             movimiento__cuenta_corriente__socio__persona_id__in=persona_ids,
         )
         .select_related("movimiento__cuenta_corriente__socio")
-        .prefetch_related("items")
     )
     pending = pending_amounts(cuotas)
     debts = Counter()
