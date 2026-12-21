@@ -74,6 +74,9 @@ jobs:
           cache: 'pip'
           cache-dependency-path: 'Backend/requirements.txt'
 
+      - name: Instalar Tesseract
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-spa
+
       - name: Instalar dependencias
         run: |
           python -m pip install --upgrade pip

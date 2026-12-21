@@ -130,7 +130,6 @@ class ComprobanteTransferenciaSerializer(serializers.ModelSerializer):
             "nombre_origen",
             "banco_origen",
             "cuenta_destino",
-            "confianza",
             "proveedor_lectura",
             "socios_sugeridos",
             "advertencias",

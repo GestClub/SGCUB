@@ -34,6 +34,7 @@ Para exponer la API y los archivos desde la PC del club sin abrir puertos en el 
 3. **Node.js LTS** (solo se usa para recompilar el fallback offline cuando cambia el frontend; no queda corriendo en memoria).
 4. **Caddy** (`caddy.exe`) y **NSSM** (`nssm.exe` — *Non-Sucking Service Manager*), copiados en `C:\tools\`.
 5. **Tailscale** para Windows.
+6. **Tesseract OCR** para leer los comprobantes de pago (ver [Lectura de comprobantes](#lectura-de-comprobantes-tesseract)).
 
 ---
 
@@ -289,10 +290,28 @@ WHATSAPP_PHONE_NUMBER_ID=<id del número>
 WHATSAPP_WABA_ID=<id de la cuenta de WhatsApp>
 WHATSAPP_APP_SECRET=<App Secret de la app de Meta>
 WHATSAPP_VERIFY_TOKEN=<texto libre, el mismo que se carga en Meta>
-RECEIPT_READER_PROVIDER=manual
+RECEIPT_READER_PROVIDER=local
 ALLOWED_HOSTS=localhost,127.0.0.1,<nombre-pc>.<red>.ts.net
 ```
-Con `RECEIPT_READER_PROVIDER=manual` los comprobantes no se leen automáticamente: quedan pendientes y el monto, la fecha y el número de operación se cargan a mano al revisarlos. Después de cambiar el `.env`, reiniciar `sgcub-backend` y `sgcub-qcluster`.
+Con `RECEIPT_READER_PROVIDER=local` el sistema lee cada comprobante en la propia PC del club, sin enviarlo a ningún servicio externo, y precarga el monto, la fecha y el número de operación para revisarlos antes de aprobar. Con `manual` no se lee nada y esos datos se cargan a mano. Después de cambiar el `.env`, reiniciar `sgcub-backend` y `sgcub-qcluster`.
+
+### Lectura de comprobantes (Tesseract)
+Los PDF con texto se leen directamente. Para las capturas, las fotos y los PDF escaneados hace falta **Tesseract OCR** con el idioma español:
+
+1. Descargar el instalador de Windows de 64 bits de [UB Mannheim](https://github.com/UB-Mannheim/tesseract/wiki) e instalarlo en la carpeta por defecto (`C:\Program Files\Tesseract-OCR`). En **Choose Components → Additional language data**, marcar **Spanish**.
+   *Si ya estaba instalado sin español:* descargar `spa.traineddata` de [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) y copiarlo en `C:\Program Files\Tesseract-OCR\tessdata`.
+2. Si se instaló en otra carpeta, agregar la ruta al `.env`:
+   ```ini
+   TESSERACT_CMD=D:/Tesseract-OCR/tesseract.exe
+   ```
+3. Verificar con la misma configuración que usan los servicios y reiniciarlos:
+   ```powershell
+   cd C:\sgcub\Backend
+   .\venv\Scripts\python.exe manage.py check_ocr
+   Restart-Service sgcub-backend, sgcub-qcluster
+   ```
+
+La lectura usa un solo núcleo y baja prioridad, así que no se nota en el uso normal de la PC (alrededor de 1 a 2 segundos por captura). Si Tesseract no está instalado, las imágenes quedan para carga manual, como antes.
 
 ### Webhook
 1. El Funnel del Paso 2 ya publica la API, así que el webhook queda en `https://<nombre-pc>.<red>.ts.net/api/whatsapp/webhook/`.
