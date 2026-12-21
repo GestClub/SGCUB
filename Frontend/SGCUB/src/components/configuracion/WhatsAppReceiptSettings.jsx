@@ -234,6 +234,7 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
   const channel = form.canal_recibo_pago_validado || 'NINGUNO'
   const effectiveChannel = channel === 'WHATSAPP' && !whatsappAvailable ? 'MAIL' : channel
   const byChat = processing && Boolean(form.enviar_recibo_en_ventana)
+  const verifying = Boolean(form.verificar_cuenta_destino)
 
   return (
     <SettingsSection icon="receipt_long" title="Comprobantes recibidos por WhatsApp">
@@ -253,6 +254,17 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
         Comprobante es lo que manda la persona por WhatsApp; recibo es lo que le envía el club cuando se valida el pago. Durante las 24 horas que siguen al último mensaje de la persona, el club puede responderle por el mismo chat sin plantilla.
       </p>
 
+      <ul className="-my-2.5 divide-y divide-outline-variant/20">
+        <ToggleRow
+          idPrefix="comprobantes"
+          field="verificar_cuenta_destino"
+          label="Verificar la cuenta de destino"
+          description="Busca el CBU/CVU o el alias del club en el comprobante y advierte si no aparece."
+          form={form}
+          setField={setField}
+        />
+      </ul>
+
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <CompactField id="club_cbu" label="CBU o CVU del club" help="Para advertir si la transferencia fue a otra cuenta." error={errors.club_cbu}>
           <input
@@ -261,6 +273,7 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
             className={compactInputClass(Boolean(errors.club_cbu))}
             maxLength={22}
             value={form.club_cbu}
+            disabled={!verifying}
             onChange={(event) => setField('club_cbu', event.target.value.replace(/\D/g, ''))}
           />
         </CompactField>
@@ -270,6 +283,7 @@ export default function WhatsAppReceiptSettings({ form, errors, setField, whatsa
             className={compactInputClass(Boolean(errors.club_alias))}
             maxLength={20}
             value={form.club_alias}
+            disabled={!verifying}
             onChange={(event) => setField('club_alias', event.target.value.toLowerCase())}
           />
         </CompactField>

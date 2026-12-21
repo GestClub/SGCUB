@@ -53,6 +53,7 @@ FIELD_SECTIONS = {
     "mensaje_respuesta_no_comprobante": (Seccion.COMUNICACIONES, "Respuesta a mensajes que no son comprobantes"),
     "club_cbu": (Seccion.CLUB, "CBU del club"),
     "club_alias": (Seccion.CLUB, "Alias del club"),
+    "verificar_cuenta_destino": (Seccion.CLUB, "Verificar la cuenta de destino de los comprobantes"),
     "dias_retencion_comprobantes": (Seccion.COMUNICACIONES, "Días de retención de los comprobantes"),
     "ruta_backup": (Seccion.BACKUP, "Carpeta de backup"),
 }

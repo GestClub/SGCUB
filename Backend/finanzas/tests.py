@@ -1,5 +1,5 @@
 import json
-from datetime import date, datetime, timedelta, timezone as dt_timezone
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from unittest.mock import patch
 from importlib import import_module
@@ -6573,7 +6573,7 @@ class UnifiedNoticeTest(PagoTestBase):
 		from documental.models import Documento, TipoDocumento
 		Documento.objects.create(
 			persona=self.socio.persona, tipo_documento=TipoDocumento.objects.get(nombre="DNI"),
-			fecha_vencimiento=timezone.now() + timedelta(days=days, hours=1),
+			fecha_vencimiento=timezone.make_aware(datetime.combine(timezone.localdate() + timedelta(days=days), time(12))),
 		)
 
 	def test_email_debt_notice_is_personalized_with_the_email_template(self):
