@@ -9,7 +9,7 @@ WORKDIR /app
 
 # Cliente PostgreSQL para backup/restore (pg_dump / pg_restore)
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client \
+    && apt-get install -y --no-install-recommends postgresql-client tesseract-ocr tesseract-ocr-spa \
     && rm -rf /var/lib/apt/lists/*
 
 # Instalar dependencias

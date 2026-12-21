@@ -7,16 +7,10 @@ def get_receipt_reader():
     provider = (settings.RECEIPT_READER_PROVIDER or "manual").lower()
     if provider == "manual":
         return None
-    api_key = settings.RECEIPT_READER_API_KEY
-    model = settings.RECEIPT_READER_MODEL
-    if provider == "anthropic":
-        from .claude import ClaudeReceiptReader
+    if provider == "local":
+        from .local import LocalReceiptReader
 
-        return ClaudeReceiptReader(api_key=api_key, model=model)
-    if provider == "gemini":
-        from .gemini import GeminiReceiptReader
-
-        return GeminiReceiptReader(api_key=api_key, model=model)
+        return LocalReceiptReader()
     if provider == "fake":
         from .fake import FakeReceiptReader
 

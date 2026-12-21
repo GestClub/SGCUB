@@ -36,7 +36,6 @@ NEARBY_TEXT_WINDOW = timedelta(minutes=2)
 LATE_TEXT_WINDOW = timedelta(minutes=10)
 FAILED_DOWNLOAD_RETRY_WINDOW = timedelta(days=1)
 ACKNOWLEDGE_BEFORE_CLOSE = timedelta(minutes=30)
-LOW_CONFIDENCE = 0.7
 IGNORED_TYPES = {"reaction", "system", "unsupported", "button", "interactive", "order"}
 DUPLICATE_REPLY = "Este comprobante ya fue recibido. No hace falta que lo envíes de nuevo."
 MANUAL_PROVIDER = "manual"
@@ -215,8 +214,6 @@ def receipt_warnings(receipt, configuration):
     if receipt.cuenta_destino and (configuration.club_cbu or configuration.club_alias):
         if not destination_matches(receipt.cuenta_destino, configuration):
             warnings.append("La cuenta de destino no coincide con el CBU ni el alias del club")
-    if receipt.confianza is not None and receipt.confianza < LOW_CONFIDENCE:
-        warnings.append("La lectura tiene confianza baja: revisá los datos")
     return warnings
 
 
@@ -240,7 +237,6 @@ def apply_reading(receipt, data):
     receipt.nombre_origen = data.payer_name
     receipt.banco_origen = data.payer_bank
     receipt.cuenta_destino = data.destination_account
-    receipt.confianza = data.confidence
 
 
 def operation_duplicate(receipt):
