@@ -1,12 +1,59 @@
 ﻿$ErrorActionPreference = "Stop"
 
-$repoDir = "C:\sgcub"
-$pyExe   = "C:\sgcub\Backend\venv\Scripts\python.exe"
-$pipExe  = "C:\sgcub\Backend\venv\Scripts\pip.exe"
-$logFile = "C:\tools\update_sgcub.log"
+$repoDir     = "C:\sgcub"
+$pyExe       = "C:\sgcub\Backend\venv\Scripts\python.exe"
+$pipExe      = "C:\sgcub\Backend\venv\Scripts\pip.exe"
+$logFile     = "C:\tools\update_sgcub.log"
+$toolsScript = "C:\sgcub\deploy\windows\actualizar_herramientas.ps1"
 
 function Log($msg) {
     Add-Content -Path $logFile -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - $msg"
+}
+
+function Update-Code($local, $remote) {
+    Log "Nueva versión detectada ($local -> $remote). Iniciando actualización..."
+
+    $changedFiles = git diff --name-only HEAD origin/main
+
+    # Backup preventivo antes de tocar código o base de datos
+    Log "Generando backup preventivo..."
+    & $pyExe "C:\sgcub\Backend\manage.py" backup
+    if ($LASTEXITCODE -ne 0) {
+        Log "El backup preventivo falló: se cancela la actualización."
+        return
+    }
+
+    git pull origin main --ff-only
+
+    # ¿Cambió algo del Backend?
+    if ($changedFiles -match "^Backend/") {
+        if ($changedFiles -match "^Backend/requirements\.txt$") {
+            Log "Instalando dependencias de Python..."
+            & $pipExe install -r "C:\sgcub\Backend\requirements.txt"
+        }
+        Log "Aplicando migraciones y estáticos..."
+        & $pyExe "C:\sgcub\Backend\manage.py" migrate --noinput
+        & $pyExe "C:\sgcub\Backend\manage.py" collectstatic --noinput
+
+        Log "Reiniciando servicios de backend..."
+        Restart-Service sgcub-backend, sgcub-qcluster
+    }
+
+    # ¿Cambió algo del Frontend? (mantiene actualizado el fallback offline en http://localhost:8080)
+    if ($changedFiles -match "^Frontend/SGCUB/") {
+        Set-Location "C:\sgcub\Frontend\SGCUB"
+        if ($changedFiles -match "^Frontend/SGCUB/package(-lock)?\.json$") {
+            Log "Instalando dependencias de Node..."
+            npm ci
+        }
+        Log "Compilando frontend offline..."
+        $env:VITE_API_URL = "http://localhost:8080/api/"
+        npm run build
+        Remove-Item Env:VITE_API_URL -ErrorAction SilentlyContinue
+        Set-Location $repoDir
+    }
+
+    Log "Actualización completada."
 }
 
 Set-Location $repoDir
@@ -15,64 +62,10 @@ git fetch origin main --quiet
 $local  = git rev-parse HEAD
 $remote = git rev-parse origin/main
 
-if ($local -eq $remote) {
-    exit 0
+if ($local -ne $remote) {
+    Update-Code $local $remote
 }
 
-Log "Nueva versión detectada ($local -> $remote). Iniciando actualización..."
-
-$changedFiles = git diff --name-only HEAD origin/main
-
-# Backup preventivo antes de tocar código o base de datos
-Log "Generando backup preventivo..."
-& $pyExe "C:\sgcub\Backend\manage.py" backup
-if ($LASTEXITCODE -ne 0) {
-    Log "El backup preventivo falló: se cancela la actualización."
-    exit 1
+if (Test-Path $toolsScript) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $toolsScript
 }
-
-git pull origin main --ff-only
-
-# ¿Cambió algo del Backend?
-if ($changedFiles -match "^Backend/") {
-    if ($changedFiles -match "^Backend/requirements\.txt$") {
-        Log "Instalando dependencias de Python..."
-        & $pipExe install -r "C:\sgcub\Backend\requirements.txt"
-    }
-    Log "Aplicando migraciones y estáticos..."
-    & $pyExe "C:\sgcub\Backend\manage.py" migrate --noinput
-    & $pyExe "C:\sgcub\Backend\manage.py" collectstatic --noinput
-
-    Log "Reiniciando servicios de backend..."
-    Restart-Service sgcub-backend, sgcub-qcluster
-}
-
-# ¿Cambió algo del Frontend? (mantiene actualizado el fallback offline en http://localhost:8080)
-if ($changedFiles -match "^Frontend/SGCUB/") {
-    Set-Location "C:\sgcub\Frontend\SGCUB"
-    if ($changedFiles -match "^Frontend/SGCUB/package(-lock)?\.json$") {
-        Log "Instalando dependencias de Node..."
-        npm ci
-    }
-    Log "Compilando frontend offline..."
-    $env:VITE_API_URL = "http://localhost:8080/api/"
-    npm run build
-    Remove-Item Env:VITE_API_URL -ErrorAction SilentlyContinue
-}
-
-# ¿Cambió la configuración de Caddy? (compresión, rutas, encabezados)
-if ($changedFiles -match "^deploy/windows/Caddyfile$") {
-    $caddyExe = "C:\tools\caddy.exe"
-    $caddyConfig = "C:\tools\Caddyfile"
-    $newConfig = "C:\sgcub\deploy\windows\Caddyfile"
-    & $caddyExe validate --config $newConfig --adapter caddyfile
-    if ($LASTEXITCODE -eq 0) {
-        Log "Actualizando la configuración de Caddy..."
-        Copy-Item $newConfig $caddyConfig -Force
-        Restart-Service sgcub-caddy
-    } else {
-        Log "El Caddyfile nuevo no es válido: se mantiene la configuración anterior."
-    }
-}
-
-Log "Actualización completada."
