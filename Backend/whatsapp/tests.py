@@ -1044,6 +1044,28 @@ class InboundReceiptTest(TestCase):
         matching = self.process(self.inbound(), self.reader(operation_number="OP2", destination_account="CLUB.BERISSO"))
         self.assertNotIn("La cuenta de destino no coincide con el CBU ni el alias del club", matching.advertencias)
 
+    def test_club_account_is_searched_in_the_receipt_text(self):
+        missing = "No se encontró el CBU/CVU ni el alias del club en el comprobante"
+        enable_whatsapp(club_cbu="0000003100012345678901")
+        self.client_api.download_media.side_effect = lambda media_id: (media_id.encode(), "image/jpeg")
+
+        by_alias = self.process(self.inbound(), self.reader(operation_number="OP1", raw={"text": "Destino\nAlias: CLUB. BERISSO"}))
+        by_cbu = self.process(self.inbound(), self.reader(operation_number="OP2", raw={"text": "CVU 0000003100 0123-4567 8901"}))
+        other = self.process(self.inbound(), self.reader(operation_number="OP3", raw={"text": "Alias: otra.cuenta\nCVU 0000003100999999999999"}))
+        unread = self.process(self.inbound(), self.reader(operation_number="OP4"))
+
+        self.assertEqual((by_alias.cuenta_destino, by_alias.advertencias), ("club.berisso", []))
+        self.assertEqual((by_cbu.cuenta_destino, by_cbu.advertencias), ("0000003100012345678901", []))
+        self.assertEqual((other.cuenta_destino, other.advertencias), ("", [missing]))
+        self.assertEqual((unread.cuenta_destino, unread.advertencias), ("", []))
+
+    def test_club_account_is_not_checked_without_cbu_or_alias(self):
+        enable_whatsapp(club_alias="", club_cbu="")
+
+        receipt = self.process(self.inbound(), self.reader(raw={"text": "Alias: otra.cuenta"}))
+
+        self.assertEqual((receipt.cuenta_destino, receipt.advertencias), ("", []))
+
     def test_pdf_documents_are_read_and_other_documents_get_the_default_answer(self):
         from .models import EstadoComprobanteTransferencia
 

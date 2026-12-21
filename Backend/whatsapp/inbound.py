@@ -209,11 +209,29 @@ def destination_matches(account, configuration):
     return any(target and target in compact(account) for target in targets)
 
 
+def receipt_text(receipt):
+    return (receipt.datos_extraidos or {}).get("text") or ""
+
+
+def club_account_in(text, configuration):
+    content = compact(text)
+    if not content:
+        return ""
+    return next(
+        (account for account in (configuration.club_cbu, configuration.club_alias) if compact(account) and compact(account) in content),
+        "",
+    )
+
+
 def receipt_warnings(receipt, configuration):
     warnings = []
-    if receipt.cuenta_destino and (configuration.club_cbu or configuration.club_alias):
+    if not (configuration.club_cbu or configuration.club_alias):
+        return warnings
+    if receipt.cuenta_destino:
         if not destination_matches(receipt.cuenta_destino, configuration):
             warnings.append("La cuenta de destino no coincide con el CBU ni el alias del club")
+    elif receipt_text(receipt).strip():
+        warnings.append("No se encontró el CBU/CVU ni el alias del club en el comprobante")
     return warnings
 
 
@@ -362,6 +380,7 @@ def read_receipt(receipt, file_bytes, mime_type, configuration, client, reader, 
             reply(message, DUPLICATE_REPLY, client, RECEIPT_REPLY)
         return receipt
     receipt.socios_sugeridos = suggest_socios(message.telefono, message.bsuid, data, observations_of(receipt))
+    receipt.cuenta_destino = receipt.cuenta_destino or club_account_in(receipt_text(receipt), configuration)
     receipt.advertencias = receipt_warnings(receipt, configuration)
     receipt.estado = EstadoComprobanteTransferencia.PENDIENTE_APROBACION
     receipt.save()
