@@ -1,68 +1,62 @@
-# Sistema de Gestión Integral - Club Universitario de Berisso
+# SGCUB · Sistema de Gestión del Club Universitario de Berisso
 
-![UTN FRLP](https://img.shields.io/badge/UTN-FRLP-blue.svg)
-![Proyecto Final](https://img.shields.io/badge/Proyecto-Final%202026-green.svg)
-![Django](https://img.shields.io/badge/Backend-Django-092E20?style=flat&logo=django&logoColor=white)
-![React](https://img.shields.io/badge/Frontend-React-61DAFB?style=flat&logo=react&logoColor=black)
-![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat&logo=docker&logoColor=white)
+![Django](https://img.shields.io/badge/Backend-Django%205-092E20?style=flat&logo=django&logoColor=white)
+![React](https://img.shields.io/badge/Frontend-React%2019-61DAFB?style=flat&logo=react&logoColor=black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-4169E1?style=flat&logo=postgresql&logoColor=white)
+![Docker](https://img.shields.io/badge/Desarrollo-Docker%20Compose-2496ED?style=flat&logo=docker&logoColor=white)
 
-Repositorio oficial del **Sistema de Gestión Integral para el Club Universitario de Berisso**, desarrollado como Proyecto Final de la carrera de Ingeniería en Sistemas de Información de la **Universidad Tecnológica Nacional - Facultad Regional La Plata (UTN FRLP)**.
+Sistema web con el que el Club Universitario de Berisso administra su padrón, sus cobranzas, la documentación de sus docentes y la comunicación con socios y familias.
+
+Nació en 2026 como Proyecto Final de Ingeniería en Sistemas de Información de la UTN FRLP. Terminada la materia, dos de sus autores continúan el desarrollo y el mantenimiento desde la organización [GestClub](https://github.com/GestClub). Ver [Origen y equipo](#-origen-y-equipo).
 
 ---
 
 ## 📋 Descripción del Proyecto
 
-Este proyecto surge para dar respuesta a una problemática crítica del Club Universitario de Berisso: la dependencia de un software de escritorio antiguo, cerrado, sin soporte ni documentación que obligaba al personal administrativo a duplicar tareas en soportes manuales y exponía al club a la pérdida de datos históricos.
+El club dependía de un software de escritorio antiguo, cerrado, sin soporte ni documentación, que obligaba al personal administrativo a duplicar tareas en papel y ponía en riesgo los datos históricos.
 
-La nueva plataforma sustituye dicha herramienta obsoleta por un sistema de información moderno, unificado y escalable, diseñado para optimizar tanto la gestión de legajos y finanzas como la comunicación institucional.
+SGCUB lo reemplaza por un sistema hecho a medida de la operatoria del club, que centraliza toda la información en una sola base de datos.
 
 ---
 
-## 🎯 Objetivos
+## 🧩 Funcionalidades
 
-### Objetivo General
-Desarrollar e implementar un sistema de información integral para la gestión de legajos, administración de cobranzas, control de asistencias y automatización de notificaciones del club.
+* **Padrón:** socios, jugadores, docentes, categorías, ligas y vínculos familiares. Planillas de jugadores en PDF.
+* **Finanzas:** generación mensual de cuotas, pagos, caja, becas, devoluciones, estado de cuenta, pausas de cuotas y reportes de morosidad.
+* **Documentación:** seguimiento de la documentación obligatoria de los docentes.
+* **Comunicaciones:** envíos segmentados y avisos automáticos por email y WhatsApp.
+* **WhatsApp:** recepción de comprobantes de pago, que el personal revisa antes de registrarlos.
+* **Automatizaciones:** tareas programadas, como la generación de cuotas y la recategorización.
+* **Administración:** usuarios, configuración, auditoría y backup con restauración.
 
-### Objetivos Específicos
-* **Diseño y Normalización de Datos:** Base de datos relacional robusta que centraliza y unifica los legajos de jugadores, profesores y vínculos familiares, garantizando integridad referencial.
-* **Gestión Documental y Cumplimiento:** Repositorio digital para seguimiento de documentación obligatoria de profesores (certificados de antecedentes penales, títulos habilitantes, CV).
-* **Automatización de Gestión Financiera:** Módulo financiero para procesar automáticamente la generación de deudas, registrar flujos de pagos y emitir reportes de morosidad en tiempo real.
-* **Arquitectura de Comunicación Segmentada:** Sistema de mensajería digital para difusión automatizada de novedades institucionales filtradas por rol, categoría o estado administrativo.
-* **Emisión de Planillas:** Generación en PDF de planillas de jugadores (individuales y por categoría) con validación de apto físico vigente.
+El sistema lo usa el personal del club, con un único tipo de usuario. Los socios y las familias no ingresan: solo reciben las comunicaciones.
 
 ---
 
 ## 🛠️ Stack Tecnológico
 
-* **Backend:** Python / Django
-* **Frontend:** React
-* **Base de Datos:** SQLite / PostgreSQL (adaptado para 
-despliegue local según restricciones de hardware del cliente)
-* **Infraestructura:** Docker & Docker Compose
-* **Control de Versiones:** Git & GitHub
-
----
-
-## 👥 Roles de Usuario Soportados
-
-1. **Personal Administrativo:** Agilidad para procesar cobros, actualizar datos de contacto y auditar documentación legal de docentes.
-2. **Profesores:** Visibilidad sobre el padrón de alumnos a su cargo y canal de comunicación directo con las familias.
-3. **Comisión Directiva:** Reportes de gerenciamiento, estados de cuenta y panoramas generales del padrón para la toma de decisiones estratégicas.
-4. **Socios / Familias:** Destinatarios finales del flujo de comunicación automatizada y notificaciones institucionales.
+* **Backend:** Python, Django 5 y Django REST Framework; Django Q2 para las tareas en segundo plano
+* **Frontend:** React 19, Vite, Mantine 6 y Tailwind CSS 4
+* **Base de datos:** PostgreSQL 15
+* **Desarrollo:** Docker Compose
+* **CI/CD:** GitHub Actions
 
 ---
 
 ## 🚀 Arquitectura y Despliegue
 
-Dado que el club posee restricciones operativas (ej. una única PC administrativa principal), el sistema se proyecta bajo premisas de **eficiencia de recursos y soberanía de datos**:
-* **Despliegue Local:** Optimizado para ejecutarse en el hardware existente del club, eliminando costos innecesarios de hosting externo.
-* **Migración de Datos:** Incluye procesos ETL y scripts de limpieza para trasladar registros históricos desde planillas y archivos en papel hacia la nueva base de datos relacional.
+Docker se usa solo para desarrollo. En producción:
+
+* **Frontend:** alojado en Vercel, se despliega al mergear a `main`.
+* **Backend, base de datos y archivos:** corren en la PC del club como servicios de Windows, sin Docker, y se publican con Tailscale Funnel. Los datos quedan en el equipo del club.
+* **Actualización:** una tarea nocturna de la PC del club trae los cambios de `main`, con un backup previo.
+
+La instalación, los backups y la configuración de WhatsApp están en la [guía de despliegue](deploy/windows/README.md).
 
 ---
 ## ⚙️ Configuración Inicial de Variables de Entorno
 
-Antes de ejecutar el proyecto, crea un archivo `.env` en la raíz del repositorio:
+Antes de ejecutar el proyecto, crea un archivo `.env` en la raíz del repositorio. Estas son las variables básicas; las de email, archivos, backup y WhatsApp están en [.env-example](.env-example):
 
 ```env
 DB_NAME=sgcub_db
@@ -78,15 +72,15 @@ ADMIN_PASSWORD=admin
 ```
 > ⚠️ **Importante:** La variable `DB_PASSWORD` es obligatoria para Docker Compose.
 
-> 🔑 **Administrador inicial:** al levantar el backend se crea automáticamente un usuario con rol **Administrador** usando `ADMIN_DNI` y `ADMIN_PASSWORD`, solo si todavía no existe. Se ingresa con ese DNI y esa contraseña, y en el primer ingreso el sistema pide cambiarla. Desde la sección **Usuarios** se crean el resto de los usuarios.
+> 🔑 **Administrador inicial:** al levantar el backend se crea automáticamente el primer usuario usando `ADMIN_DNI` y `ADMIN_PASSWORD`, solo si todavía no existe. Se ingresa con ese DNI y esa contraseña, y en el primer ingreso el sistema pide cambiarla. Desde la sección **Usuarios** se crean el resto de los usuarios.
 
 ---
-## 🐳 Despliegue con Docker Compose (Recomendado)
+## 🐳 Desarrollo con Docker Compose (Recomendado)
 
 Requisito: Tener instalado y en ejecución Docker Desktop.
 
 ### 1. Construir y levantar los servicios
-Levanta la base de datos PostgreSQL, el backend en Django y el frontend en React:
+Levanta la base de datos PostgreSQL, el backend en Django, las tareas en segundo plano y el frontend en React:
 
 ```bash
 docker compose up --build
@@ -118,7 +112,9 @@ docker compose down -v
 
 ---
 
-## ▶️ Levantamiento Local
+## ▶️ Desarrollo sin Docker
+
+Si no se define `DB_HOST`, el backend usa SQLite.
 
 ### Backend (Django)
 1. Ir a la carpeta del backend:
@@ -147,7 +143,7 @@ docker compose down -v
    ```bash
    python manage.py runserver
    ```
-6. Ejecucion de tareas en segundo plano
+6. Ejecutar las tareas en segundo plano (en otra terminal):
    ```bash
    python manage.py qcluster
    ```
@@ -170,22 +166,31 @@ docker compose down -v
 
 ---
 
-## 👥 Equipo de Desarrollo
+## 🔀 Flujo de Trabajo
 
-* **Institución:** Universidad Tecnológica Nacional - Facultad Regional La Plata (UTN FRLP)
-* **Carrera:** Ingeniería en Sistemas de Información (5to Año)
-* **Asignatura:** Proyecto Final (2026)
-* **Grupo:** N°12
-* **Cliente:** Club Universitario de Berisso
-* **Integrantes:**
-  * Alvite Damián
-  * Capre Rodrigo
-  * Di Grappa Emiliano
-  * Elizalde Benjamín
-  * Preneste Máximo
+1. Crear una rama a partir de `dev`.
+2. Abrir un pull request hacia `dev`. El CI corre las pruebas del backend y la compilación y el linting del frontend.
+3. Para publicar, abrir un pull request de `dev` a `main`. Es la única rama de origen que se acepta.
+
+---
+
+## 👥 Origen y Equipo
+
+### Desarrollo y mantenimiento actual
+* Damián Alvite
+* Benjamín Elizalde
+
+### Proyecto original
+SGCUB fue desarrollado por el Grupo N°12 de la asignatura Proyecto Final (2026), de Ingeniería en Sistemas de Información de la UTN FRLP, integrado por:
+
+* Damián Alvite
+* Rodrigo Capre
+* Emiliano Di Grappa
+* Benjamín Elizalde
+* Máximo Preneste
 
 ---
 
 ## 📄 Licencia
 
-Este proyecto se desarrolla en el marco académico de la UTN FRLP. Todos los derechos reservados al equipo de desarrollo y la institución.
+Todos los derechos reservados a sus autores.
